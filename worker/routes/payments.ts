@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono'
 import { readJson } from '../lib/http'
-import type { AppEnv } from '../lib/env'
+import type { AppEnv, Session } from '../lib/env'
 import { all, one, stmt } from '../lib/db'
 import { auditStmt } from '../lib/audit'
 import { badRequest, conflict, notFound } from '../lib/errors'
@@ -38,7 +38,7 @@ app.get('/', requireOwner, async (c) => {
        FROM payments p
        JOIN contracts ct ON ct.id = p.contract_id
        LEFT JOIN customers cu ON cu.id = ct.customer_id
-      WHERE p.store_id = ? AND p.paid_at BETWEEN ? AND ?
+      WHERE p.store_id = ? AND p.deleted_at IS NULL AND p.paid_at BETWEEN ? AND ?
       ORDER BY p.paid_at DESC, p.id DESC`,
     s.store, from, to,
   )
@@ -58,7 +58,7 @@ app.get('/export', requireOwner, async (c) => {
        FROM payments p
        JOIN contracts ct ON ct.id = p.contract_id
        LEFT JOIN customers cu ON cu.id = ct.customer_id
-      WHERE p.store_id = ? AND p.paid_at BETWEEN ? AND ?
+      WHERE p.store_id = ? AND p.deleted_at IS NULL AND p.paid_at BETWEEN ? AND ?
       ORDER BY p.paid_at DESC, p.id DESC`,
     s.store, from, to,
   )
@@ -153,40 +153,71 @@ app.post('/', async (c) => {
   return c.json({ payment_id: paymentId, ledger }, 201)
 })
 
+interface PaymentToVoid { id: number; contract_id: number; voided_at: string | null; amount_cents: number; method: string; customer_id: number | null; folio: string }
+
+async function loadPayment(db: D1Database, store: string, id: number): Promise<PaymentToVoid> {
+  const payment = await one<PaymentToVoid>(db,
+    `SELECT p.id, p.contract_id, p.voided_at, p.amount_cents, p.method, ct.customer_id, ct.folio
+       FROM payments p JOIN contracts ct ON ct.id = p.contract_id
+      WHERE p.id = ? AND p.store_id = ? AND p.deleted_at IS NULL`, id, store)
+  if (!payment) throw notFound('No se encontró ese abono.')
+  return payment
+}
+
+/**
+ * Cancelar un abono: deja de contar (el saldo, los reportes y las comisiones
+ * sólo suman abonos vigentes). Uno pagado con puntos le devuelve los puntos a
+ * la clienta, con un renglón nuevo: el historial nunca se borra.
+ */
+function voidStmts(db: D1Database, s: Session, payment: PaymentToVoid, reason: string): D1PreparedStatement[] {
+  if (payment.voided_at) return []
+  return [
+    stmt(db, `UPDATE payments SET voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?`, nowIso(), s.userId, reason, payment.id),
+    ...(payment.method === 'points' && payment.customer_id
+      ? [stmt(db,
+          `INSERT INTO customer_points (store_id, customer_id, points, kind, reason, payment_id, contract_id, created_by)
+           VALUES (?,?,?, 'payment_void', ?, ?, ?, ?)`,
+          s.store, payment.customer_id, payment.amount_cents / 100,
+          `Se canceló el pago con puntos del contrato ${payment.folio}: ${reason}`, payment.id, payment.contract_id, s.userId)]
+      : []),
+  ]
+}
+
 /**
  * Los pagos sólo se agregan. Una corrección es una cancelación de la dueña con
  * motivo más un pago nuevo; el renglón cancelado se queda a la vista.
  */
 app.post('/:id{[0-9]+}/void', requireOwner, async (c) => {
   const s = c.get('session')
-  const id = Number(c.req.param('id'))
   const body = await readJson<{ reason?: string }>(c)
   const reason = String(body.reason ?? '').trim()
   if (!reason) throw badRequest('Escribe el motivo de la cancelación.')
-
-  const payment = await one<{ id: number; contract_id: number; voided_at: string | null; amount_cents: number; method: string; customer_id: number | null; folio: string }>(
-    c.env.DB,
-    `SELECT p.id, p.contract_id, p.voided_at, p.amount_cents, p.method, ct.customer_id, ct.folio
-       FROM payments p JOIN contracts ct ON ct.id = p.contract_id
-      WHERE p.id = ? AND p.store_id = ?`, id, s.store)
-  if (!payment) throw notFound('No se encontró ese abono.')
+  const payment = await loadPayment(c.env.DB, s.store, Number(c.req.param('id')))
   if (payment.voided_at) throw conflict('Ese abono ya estaba cancelado.')
 
   await c.env.DB.batch([
-    stmt(c.env.DB, `UPDATE payments SET voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?`, nowIso(), s.userId, reason, payment.id),
+    ...voidStmts(c.env.DB, s, payment, reason),
     auditStmt(c.env.DB, { session: s, entity: 'payment', entityId: payment.id, action: 'void', before: { amount_cents: payment.amount_cents }, after: { reason } }),
-    // Un abono con puntos que se cancela le devuelve los puntos a la clienta,
-    // con un renglón nuevo: el historial nunca se borra.
-    ...(payment.method === 'points' && payment.customer_id
-      ? [stmt(c.env.DB,
-          `INSERT INTO customer_points (store_id, customer_id, points, kind, reason, payment_id, contract_id, created_by)
-           VALUES (?,?,?, 'payment_void', ?, ?, ?, ?)`,
-          s.store, payment.customer_id, payment.amount_cents / 100,
-          `Se canceló el pago con puntos del contrato ${payment.folio}: ${reason}`, payment.id, payment.contract_id, s.userId)]
-      : []),
   ])
   const ledger = await recalculate(c.env.DB, payment.contract_id)
   return c.json({ ok: true, ledger })
+})
+
+/**
+ * Quitar un abono (desde el rollo de pagos). A diferencia de cancelarlo, deja
+ * de verse en las listas; igual que cancelarlo, deja de contar en todo. El
+ * renglón se queda en la base con quién y cuándo.
+ */
+app.delete('/:id{[0-9]+}', requireOwner, async (c) => {
+  const s = c.get('session')
+  const payment = await loadPayment(c.env.DB, s.store, Number(c.req.param('id')))
+  await c.env.DB.batch([
+    ...voidStmts(c.env.DB, s, payment, 'Quitado del rollo de pagos'),
+    stmt(c.env.DB, `UPDATE payments SET deleted_at = ?, deleted_by = ? WHERE id = ?`, nowIso(), s.userId, payment.id),
+    auditStmt(c.env.DB, { session: s, entity: 'payment', entityId: payment.id, action: 'delete', before: { amount_cents: payment.amount_cents, folio: payment.folio } }),
+  ])
+  await recalculate(c.env.DB, payment.contract_id)
+  return c.json({ ok: true })
 })
 
 /** Lo que hace falta para el formulario: la parcialidad que toca y su monto. */

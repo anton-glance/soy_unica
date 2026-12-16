@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono'
 import { readJson } from '../lib/http'
 import type { AppEnv } from '../lib/env'
-import { all, one, run } from '../lib/db'
+import { all, one, run, stmt } from '../lib/db'
 import { auditStmt } from '../lib/audit'
 import { badRequest, notFound } from '../lib/errors'
 import { requireOwner } from '../lib/auth'
@@ -34,7 +34,7 @@ app.get('/period', requireOwner, async (c) => {
   const rows = await all<ExpenseRow>(
     c.env.DB,
     `SELECT id, spent_at, category, amount_cents, vendor, note, file_id
-     FROM expenses WHERE store_id = ? AND spent_at BETWEEN ? AND ?
+     FROM expenses WHERE store_id = ? AND deleted_at IS NULL AND spent_at BETWEEN ? AND ?
      ORDER BY spent_at DESC, id DESC`,
     s.store, from, to,
   )
@@ -47,7 +47,7 @@ app.get('/export', requireOwner, async (c) => {
   const rows = await all<ExpenseRow>(
     c.env.DB,
     `SELECT id, spent_at, category, amount_cents, vendor, note, file_id
-     FROM expenses WHERE store_id = ? AND spent_at BETWEEN ? AND ?
+     FROM expenses WHERE store_id = ? AND deleted_at IS NULL AND spent_at BETWEEN ? AND ?
      ORDER BY spent_at DESC, id DESC`,
     s.store, from, to,
   )
@@ -70,7 +70,7 @@ app.get('/', async (c) => {
   const rows = await all<{ id: number; spent_at: string; category: string; amount_cents: number; vendor: string | null; note: string | null; file_id: string | null }>(
     c.env.DB,
     `SELECT id, spent_at, category, amount_cents, vendor, note, file_id
-     FROM expenses WHERE store_id = ? AND spent_at BETWEEN ? AND ?
+     FROM expenses WHERE store_id = ? AND deleted_at IS NULL AND spent_at BETWEEN ? AND ?
      ORDER BY spent_at DESC, id DESC`,
     s.store, from, to)
 
@@ -116,6 +116,20 @@ app.post('/', async (c) => {
   const id = Number(result.meta.last_row_id)
   await auditStmt(c.env.DB, { session: s, entity: 'expense', entityId: id, action: 'create', after: { amount_cents: amount, category } }).run()
   return c.json({ id }, 201)
+})
+
+/** Quitar un gasto: deja de verse y de sumar; el renglón se queda en la base. */
+app.delete('/:id{[0-9]+}', requireOwner, async (c) => {
+  const s = c.get('session')
+  const row = await one<ExpenseRow>(c.env.DB,
+    `SELECT id, spent_at, category, amount_cents, vendor, note, file_id FROM expenses WHERE id = ? AND store_id = ? AND deleted_at IS NULL`,
+    Number(c.req.param('id')), s.store)
+  if (!row) throw notFound('No se encontró ese gasto.')
+  await c.env.DB.batch([
+    stmt(c.env.DB, `UPDATE expenses SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), deleted_by = ? WHERE id = ?`, s.userId, row.id),
+    auditStmt(c.env.DB, { session: s, entity: 'expense', entityId: row.id, action: 'delete', before: row }),
+  ])
+  return c.json({ ok: true })
 })
 
 export default app
