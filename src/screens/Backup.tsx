@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { get, post } from '../lib/api'
+import { dateTimeMX } from '../lib/format'
 import { ExportError, cachedPhotoCount, clearPhotoCache, downloadAll, saveBlob, uploadSheetsToDrive, type Progress } from '../lib/exportJob'
 
 /**
@@ -16,6 +17,7 @@ export interface DriveStatus {
   connected_at: string | null; connected_by: string | null
   last_photo_at: string | null; last_sheets_at: string | null; sheets_due: boolean
   photos_pending: number; photos_done: number; last_error: string | null; last_error_at: string | null
+  last_sync_at: string | null; folder_url: string | null
 }
 
 const mb = (n: number) => `${(n / 1024 / 1024).toLocaleString('es-MX', { maximumFractionDigits: 1 })} MB`
@@ -158,23 +160,24 @@ function DriveBackup() {
   async function backupNow() {
     setError(null); stop.current = false
     try {
-      setBusy({ label: 'Subiendo las hojas de Excel…', fraction: 0 })
+      setBusy({ label: 'Preparando las hojas…', fraction: 0 })
       await runSheetsIfDue(status, (label, f) => setBusy({ label, fraction: 0.3 * f }), true)
       // Luego las fotos que falten, en tandas, mientras la pantalla esté abierta.
       let current = await load()
       const start = current?.photos_pending ?? 0
       while (!stop.current && current && current.photos_pending > 0) {
+        setBusy({ label: `Subiendo fotos: faltan ${current.photos_pending.toLocaleString('es-MX')}`, fraction: 0.3 + 0.7 * (start ? 1 - current.photos_pending / start : 1) })
         const r = await post<{ uploaded: number; pending: number; error: string | null }>('/gdrive/run')
         if (r.error) throw new Error(r.error)
-        setBusy({ label: `Subiendo fotos: faltan ${r.pending.toLocaleString('es-MX')}`, fraction: 0.3 + 0.7 * (start ? 1 - r.pending / start : 1) })
         current = { ...current, photos_pending: r.pending }
         if (r.uploaded === 0) break
       }
+      if (!stop.current) setBusy({ label: 'Sincronizado', fraction: 1 })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo respaldar.')
+      setError(err instanceof Error ? err.message : 'No se pudo sincronizar.')
     } finally {
-      setBusy(null)
       await load()
+      window.setTimeout(() => setBusy(null), 1200)
     }
   }
 
@@ -195,7 +198,11 @@ function DriveBackup() {
 
       {status.connected && (
         <>
-          <p className="muted">Conectado a {status.email ?? 'Google Drive'}</p>
+          <p className="muted">
+            Conectado a {status.email ?? 'Google Drive'}
+            {status.last_sync_at && <> · último respaldo {dateTimeMX(status.last_sync_at)}</>}
+            {status.folder_url && <> · <a href={status.folder_url} target="_blank" rel="noopener noreferrer">Ver</a></>}
+          </p>
           {busy && (
             <div className="progress-block">
               <Bar fraction={busy.fraction} />
@@ -203,11 +210,11 @@ function DriveBackup() {
             </div>
           )}
           <div className="row">
-            {busy
+            {busy && busy.fraction < 1
               ? <button type="button" className="btn-quiet" onClick={() => { stop.current = true }}>Detener</button>
               : <button type="button" className="btn-main" onClick={() => void backupNow()}>Sincronizar ahora</button>}
             <button
-              type="button" className="btn-quiet" disabled={Boolean(busy)}
+              type="button" className="btn-link" disabled={Boolean(busy && busy.fraction < 1)}
               onClick={async () => {
                 if (!window.confirm('¿Desconectar Google Drive?')) return
                 await post('/gdrive/disconnect')

@@ -299,45 +299,72 @@ export async function runPhotoBatch(env: Env, maxPhotos = 12): Promise<PhotoRun>
 }
 
 // ─────────────────────────────────────────────────────────────── hojas ──
-/**
- * Una hoja (o CSV o el LEEME) del respaldo semanal: se reemplaza la copia
- * vigente —Drive guarda las versiones anteriores— y se deja además una copia
- * fechada en «Copias semanales/AAAA-MM-DD/».
- */
-export async function putSheet(env: Env, path: string, week: string, bytes: ArrayBuffer, mime: string): Promise<void> {
-  const budget = new Budget()
-  const token = await accessToken(env, budget)
+export const WEEKLY_FOLDER = 'Copias semanales'
+/** Cuántas copias semanales se guardan (≈ los últimos 30 días). */
+export const WEEKS_KEPT = 4
+
+/** Crea o reemplaza un archivo del respaldo en `path` (relativo a la raíz). */
+async function upsertFile(env: Env, budget: Budget, token: string, path: string, mime: string, bytes: ArrayBuffer): Promise<void> {
   const full = `${DRIVE_ROOT}/${path}`
   const [folder, name] = splitPath(path)
-
   const known = await one<{ drive_id: string }>(env.DB, `SELECT drive_id FROM gdrive_items WHERE path = ?`, full)
-  let fileId: string | null = null
   if (known) {
     const res = await budget.fetch(`${UPLOAD}/files/${known.drive_id}?uploadType=media&fields=id`, {
       method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': mime }, body: bytes,
     })
-    if (res.ok) fileId = known.drive_id
-    else if (res.status !== 404) throw new DriveError(`Drive respondió ${res.status} al actualizar ${path}`, res.status)
+    if (res.ok) return
+    if (res.status !== 404) throw new DriveError(`Drive respondió ${res.status} al actualizar ${path}`, res.status)
   }
-  if (!fileId) {
-    let parent = await ensureFolder(env, budget, token, folder)
-    try {
-      fileId = await createFile(budget, token, parent, name, mime, bytes)
-    } catch (err) {
-      if (!(err instanceof DriveError) || err.status !== 404) throw err
-      await forgetFolder(env, folder)
-      parent = await ensureFolder(env, budget, token, folder)
-      fileId = await createFile(budget, token, parent, name, mime, bytes)
-    }
-    await run(env.DB, `INSERT OR REPLACE INTO gdrive_items (path, drive_id, is_folder) VALUES (?, ?, 0)`, full, fileId)
+  let parent = await ensureFolder(env, budget, token, folder)
+  let fileId: string
+  try {
+    fileId = await createFile(budget, token, parent, name, mime, bytes)
+  } catch (err) {
+    if (!(err instanceof DriveError) || err.status !== 404) throw err
+    await forgetFolder(env, folder)
+    parent = await ensureFolder(env, budget, token, folder)
+    fileId = await createFile(budget, token, parent, name, mime, bytes)
   }
+  await run(env.DB, `INSERT OR REPLACE INTO gdrive_items (path, drive_id, is_folder) VALUES (?, ?, 0)`, full, fileId)
+}
 
-  // La copia fechada: Drive la hace de su lado, sin volver a mandar los bytes.
+/**
+ * Una hoja (o CSV o el LEEME) del respaldo: se reemplaza la copia vigente y la
+ * de la semana en «Copias semanales/AAAA-MM-DD/» (el lunes de esa semana).
+ * Sincronizar dos veces la misma semana reemplaza esa copia, no la duplica.
+ */
+export async function putSheet(env: Env, path: string, week: string, bytes: ArrayBuffer, mime: string): Promise<void> {
+  const budget = new Budget()
+  const token = await accessToken(env, budget)
+  await upsertFile(env, budget, token, path, mime, bytes)
   if (/^\d{4}-\d{2}-\d{2}$/.test(week)) {
-    const weekFolder = `Copias semanales/${week}${folder ? `/${folder}` : ''}`
-    const target = await ensureFolder(env, budget, token, weekFolder)
-    await driveJson(budget, token, `${API}/files/${fileId}/copy?fields=id`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, parents: [target] }),
-    })
+    await upsertFile(env, budget, token, `${WEEKLY_FOLDER}/${week}/${path}`, mime, bytes)
   }
+}
+
+/**
+ * Se quedan sólo las últimas `WEEKS_KEPT` copias semanales; las carpetas más
+ * viejas se borran de Drive (las fotos y las hojas vigentes no se tocan).
+ */
+export async function pruneWeeklyCopies(env: Env): Promise<number> {
+  const prefix = `${DRIVE_ROOT}/${WEEKLY_FOLDER}/`
+  const weeks = await all<{ path: string; drive_id: string }>(env.DB,
+    `SELECT path, drive_id FROM gdrive_items WHERE is_folder = 1 AND path LIKE ? AND path NOT LIKE ? ORDER BY path DESC`,
+    `${prefix}%`, `${prefix}%/%`)
+  const old = weeks.slice(WEEKS_KEPT)
+  if (old.length === 0) return 0
+  const budget = new Budget()
+  const token = await accessToken(env, budget)
+  for (const w of old) {
+    const res = await budget.fetch(`${API}/files/${w.drive_id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
+    if (!res.ok && res.status !== 404) throw new DriveError(`Drive respondió ${res.status} al borrar ${w.path}`, res.status)
+    await run(env.DB, `DELETE FROM gdrive_items WHERE path = ? OR path LIKE ?`, w.path, `${w.path}/%`)
+  }
+  return old.length
+}
+
+/** El enlace a la carpeta del respaldo en Drive, si ya existe. */
+export async function rootFolderUrl(env: Env): Promise<string | null> {
+  const row = await one<{ drive_id: string }>(env.DB, `SELECT drive_id FROM gdrive_items WHERE path = ?`, DRIVE_ROOT)
+  return row ? `https://drive.google.com/drive/folders/${row.drive_id}` : null
 }

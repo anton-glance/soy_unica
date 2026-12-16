@@ -4,7 +4,7 @@ import { one, run } from '../lib/db'
 import { badRequest, conflict } from '../lib/errors'
 import { requireOwner } from '../lib/auth'
 import { auditStmt } from '../lib/audit'
-import { DriveError, authUrl, checkState, completeConnection, disconnect, driveConfigured, makeState, putSheet, runPhotoBatch } from '../lib/gdrive'
+import { DriveError, authUrl, checkState, completeConnection, disconnect, driveConfigured, makeState, pruneWeeklyCopies, putSheet, rootFolderUrl, runPhotoBatch } from '../lib/gdrive'
 
 /**
  * Respaldo semanal en Google Drive. Todo es de la dueña.
@@ -48,6 +48,9 @@ app.get('/status', async (c) => {
     sheets_due: connected && Date.now() - lastSheets > WEEK_MS,
     photos_pending: files?.pending ?? 0,
     photos_done: files?.done ?? 0,
+    // La última vez que algo llegó a Drive (hojas o fotos), y el enlace a la carpeta.
+    last_sync_at: [row?.last_sheets_at, row?.last_photo_at].filter((x): x is string => Boolean(x)).sort().pop() ?? null,
+    folder_url: connected ? await rootFolderUrl(c.env) : null,
     last_error: connected ? row?.last_error ?? null : null,
     last_error_at: connected ? row?.last_error_at ?? null : null,
   })
@@ -115,6 +118,8 @@ app.post('/sheet', async (c) => {
 })
 
 app.post('/sheets-done', async (c) => {
+  // Las copias semanales de hace más de 4 semanas se borran.
+  try { await pruneWeeklyCopies(c.env) } catch { /* se reintenta la próxima vez */ }
   await run(c.env.DB, `UPDATE gdrive_auth SET last_sheets_at = ?, last_error = NULL, last_error_at = NULL WHERE id = 1`,
     new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'))
   return c.json({ ok: true })
