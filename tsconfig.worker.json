@@ -5,5 +5,5 @@
     "outDir": ".tsbuild/worker",
     "types": ["@cloudflare/workers-types/latest"]
   },
-  "include": ["worker"]
+  "include": ["worker", "shared"]
 }

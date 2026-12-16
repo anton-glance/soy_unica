@@ -660,7 +660,7 @@ function BrideForm({ sessionId, onDone }: { sessionId: number; onDone: () => Pro
           }}
         />
         <input type="hidden" name="phone" defaultValue="" />
-        <p className="err" style={{ color: 'var(--ink-faint)' }}>10 dígitos</p>
+        <p className="hint">10 dígitos</p>
       </div>
       <div className="field">
         <label htmlFor="bride-wedding">Fecha del evento</label>
@@ -679,7 +679,7 @@ function BrideForm({ sessionId, onDone }: { sessionId: number; onDone: () => Pro
           min={today}
           onChange={(e) => e.currentTarget.classList.toggle('mask-empty', !e.currentTarget.value)}
         />
-        <p className="err" style={{ color: 'var(--ink-faint)' }}>Déjala vacía sólo si de verdad no hay fecha</p>
+        <p className="hint">Déjala vacía sólo si de verdad no hay fecha</p>
       </div>
 
       <ActionButton
@@ -787,7 +787,7 @@ function SheetSigned({ sessionId, state, onDone }: { sessionId: number; state: S
         </ActionButton>
         <button type="button" className="btn-quiet" onClick={() => setPrinting(true)}>Volver a imprimir</button>
       </div>
-      {!has && <p className="err" style={{ color: 'var(--ink-faint)' }}>Primero toma la foto.</p>}
+      {!has && <p className="hint">Primero toma la foto.</p>}
     </div>
   )
 }
@@ -1016,7 +1016,7 @@ function SignContract({ sessionId, state, onDone }: { sessionId: number; state: 
           </ActionButton>
         </div>
       )}
-      {!has && <p className="err" style={{ color: 'var(--ink-faint)' }}>Falta la foto del contrato firmado.</p>}
+      {!has && <p className="hint">Falta la foto del contrato firmado.</p>}
     </div>
   )
 }

@@ -156,17 +156,6 @@ app.get('/:id{[0-9]+}', async (c) => {
 })
 
 // ───────────────────────────────────────────── ver, probar, favoritos ──
-app.post('/:id{[0-9]+}/stage', async (c) => {
-  const s = c.get('session')
-  const row = await loadSession(c.env.DB, s.store, Number(c.req.param('id')))
-  assertOpen(row)
-  const body = await readJson<{ stage?: Stage }>(c)
-  const to = body.stage
-  if (to !== 'browsing' && to !== 'fitting') throw badRequest('Sólo se puede alternar entre ver y probar.')
-  await c.env.DB.batch(advance(c.env.DB, row, to))
-  return c.json({ stage: to })
-})
-
 /**
  * Abrir el detalle de un vestido o marcarlo como favorito lo pone en
  * `watching`, apartado por esta sesión. Si otra tableta ya lo tiene, no se le

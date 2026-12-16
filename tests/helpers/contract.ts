@@ -1,12 +1,13 @@
 import { expect } from 'vitest'
-import type { Kiosk } from './client'
+import { Kiosk } from './client'
 
 interface KioskItem { id: number; kind: string; acquisition: string; price_cents: number }
 
+let owner: Kiosk | null = null
+
 /**
  * Un contrato firmado de principio a fin con un vestido por pedido (nunca se
- * aparta, así que no le quita existencias a las demás pruebas). Regresa el
- * folio y el id para seguir trabajando sobre él.
+ * aparta). Regresa el folio y el id para seguir trabajando sobre él.
  */
 export async function signedContract(
   tablet: Kiosk,
@@ -28,5 +29,11 @@ export async function signedContract(
   await tablet.post(`/api/sessions/${sessionId}/contract-printed`)
   await tablet.upload('contract', chosen.contract_id)
   await tablet.post(`/api/sessions/${sessionId}/sign`)
+
+  // Firmar descuenta una pieza. Estos contratos son de prueba: se devuelve, para
+  // no dejar sin existencias a las demás pruebas que usan el mismo modelo.
+  if (!owner) { owner = new Kiosk(); await owner.login('mty', 'owner', '4242') }
+  const item = await owner.get<{ item: { quantity: number | null } }>(`/api/items/${dress?.id}`)
+  if (item.item.quantity !== null) await owner.patch(`/api/items/${dress?.id}`, { quantity: item.item.quantity + 1 })
   return { folio: chosen.folio, contractId: chosen.contract_id, sessionId }
 }

@@ -182,5 +182,3 @@ export function assertNotLocked(state: LockoutState): void {
     throw locked(`Demasiados intentos. Espera ${state.retry_in_seconds} segundos y vuelve a marcar.`)
   }
 }
-
-export { signSession }

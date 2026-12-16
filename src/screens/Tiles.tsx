@@ -8,6 +8,7 @@ import { Dialog } from '../components/Dialog'
 import { IconButton } from '../components/IconButton'
 import { Screen } from '../components/Screen'
 import { CloseControl, SESSION_KEY, type CloseControlHandle } from './SalesSession'
+import { runSheetsIfDue, type DriveStatus } from './Backup'
 
 const TILES = [
   { to: '/sesion', label: 'Nueva novia' },
@@ -47,6 +48,16 @@ export function Tiles() {
   // El `ref` sólo queda montado hasta después de este renglón: abrir su NIP
   // aquí, en cuanto cambia a qué sesión se va a cerrar.
   useEffect(() => { if (closingId !== null) closeRef.current?.open() }, [closingId])
+
+  // El respaldo semanal de las hojas en Google Drive: si ya pasó una semana,
+  // esta tableta lo hace en segundo plano en cuanto entra la dueña. No estorba
+  // nada en pantalla; si falla, Ajustes lo dice y se reintenta la próxima vez.
+  useEffect(() => {
+    if (me?.role !== 'owner') return
+    void get<DriveStatus>('/gdrive/status')
+      .then(({ data }) => runSheetsIfDue(data))
+      .catch(() => undefined)
+  }, [me?.role])
 
   // El nombre de la sucursal ya trae la marca, y el nombre sembrado puede
   // coincidir con el rol: ninguno de los dos se repite.

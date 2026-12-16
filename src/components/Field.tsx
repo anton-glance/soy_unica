@@ -18,33 +18,3 @@ export function Field({ label, hint, error, marked, invalid, children }: {
     </div>
   )
 }
-
-/** Chips del prototipo: una fila que envuelve, con aria-pressed. */
-export function Chips<T extends string>({
-  options, value, onChange, label, small,
-}: {
-  options: readonly { value: T; label: string }[]
-  value: T | null
-  onChange: (value: T) => void
-  label: string
-  small?: boolean
-}) {
-  return (
-    <fieldset className="field" style={{ border: 0, padding: 0, margin: '0 0 var(--space-9)' }}>
-      <legend>{label}</legend>
-      <div className="row">
-        {options.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            className={small ? 'chip chip--sm' : 'chip'}
-            aria-pressed={value === option.value}
-            onClick={() => onChange(option.value)}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-    </fieldset>
-  )
-}

@@ -260,7 +260,10 @@ app.post('/:folio/documents', async (c) => {
   if (kind !== 'adjustments' && kind !== 'delivery' && kind !== 'receipt') {
     throw badRequest('Ese tipo de documento no se agrega desde aquí.')
   }
-  const file = await one<{ id: string }>(c.env.DB, `SELECT id FROM files WHERE id = ? AND store_id = ?`, String(body.file_id), s.store)
+  // Sólo una foto suelta o ya de este contrato: no se puede tomar la de otro
+  // contrato (su contrato firmado, por ejemplo) y cambiarle de dueño.
+  const file = await one<{ id: string }>(c.env.DB,
+    `SELECT id FROM files WHERE id = ? AND store_id = ? AND (contract_id IS NULL OR contract_id = ?)`, String(body.file_id), s.store, contract.id)
   if (!file) throw notFound('No se encontró esa foto.')
   await c.env.DB.batch([
     stmt(c.env.DB, `UPDATE files SET contract_id = ?, kind = ? WHERE id = ?`, contract.id, kind, file.id),

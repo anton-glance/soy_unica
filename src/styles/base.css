@@ -27,7 +27,6 @@ button { font-family: inherit; font-size: inherit; color: inherit; cursor: point
 h1, h2, h3 { font-family: var(--font-display); font-weight: var(--weight-regular); margin: 0; }
 p { margin: 0; }
 
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /*
  * Todos los campos de captura miden lo mismo. Se listan por tipo, así que un
@@ -276,36 +275,8 @@ a.chip, a.btn-main, a.btn-quiet { text-decoration: none; }
 .k-filters::-webkit-scrollbar { display: none; }
 /* Dentro de un diálogo el que se desplaza es `.sheet-body`, no la página: no
    hay barra fija arriba de la que despegarse. */
-.k-filters--sheet { top: 0; background: var(--paper); }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr)); gap: var(--grid-gap); padding: 0 var(--gutter) 150px; }
-
-.card {
-  position: relative;
-  background: var(--paper);
-  border: 1px solid var(--tape);
-  border-radius: var(--radius);
-  overflow: hidden;
-  text-align: left;
-  padding: 0;
-  transition: transform .12s ease;
-}
-/*
- * Sólo el botón que abre el detalle reacciona al toque, no la tarjeta entera:
- * el corazón vive fuera de ese botón (es un hermano, no un hijo) precisamente
- * para que tocarlo no encoja la tarjeta completa.
- */
-.card .card-hit:active { transform: scale(.985); }
-.card .art { aspect-ratio: 3 / 4; display: block; width: 100%; object-fit: cover; background: var(--linen); }
-.card .meta { padding: var(--space-7) var(--space-8) var(--space-8); }
-.card .name {
-  font-family: var(--font-display); font-size: var(--text-name); line-height: 1.2;
-  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.card .brand { color: var(--ink-faint); font-size: var(--text-sm); margin-top: var(--space-1); }
-.card .price { margin-top: var(--space-4); font-size: var(--text-lg); color: var(--ink); }
-.card.busy .art { opacity: .5; }
-.card.mine .tag { background: var(--brass-soft); color: var(--brass); }
 
 .cart-add {
   width: var(--tap-chip); height: var(--tap-chip);
@@ -332,8 +303,6 @@ a.chip, a.btn-main, a.btn-quiet { text-decoration: none; }
 .k-state--mine { color: var(--brass); }
 .k-cart { margin-top: var(--space-6); }
 
-.tag { position: absolute; top: var(--space-6); left: var(--space-6); padding: 7px var(--space-5); border-radius: var(--radius-sm); font-size: var(--text-xs); background: var(--clay-soft); color: var(--clay); max-width: 78%; }
-.tag--right { left: auto; right: var(--space-6); }
 
 /* Vive dentro de `.screen__footer`, que ya es quien fija el pie a la vista. */
 .tray { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); width: 100%; }
@@ -365,65 +334,6 @@ a.chip, a.btn-main, a.btn-quiet { text-decoration: none; }
 .row { display: flex; gap: var(--space-6); flex-wrap: wrap; }
 
 /* ── el riel de favoritos ──────────────────────────────────────────────── */
-/*
- * Los favoritos son una revisión, no una segunda selección: se ven todos y se
- * deslizan de lado. Nunca se envuelven en renglones que empujen el botón
- * principal fuera de la pantalla.
- */
-.fav-rail {
-  display: flex;
-  gap: var(--space-8);
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
-  padding-bottom: var(--space-5);
-  scrollbar-width: thin;
-}
-.fav-rail__item {
-  margin: 0;
-  flex: 0 0 168px;
-  min-width: 0;
-  scroll-snap-align: start;
-  text-align: center;
-}
-.fav-rail__item .art { aspect-ratio: 3 / 4; width: 100%; display: block; object-fit: cover; background: var(--linen); border-radius: var(--radius-md); border: 1px solid var(--tape); }
-/*
- * Una sola línea, con puntos suspensivos: un nombre largo alargaba esa tarjeta
- * y el botón «Quitar» de abajo dejaba de alinearse con el de sus vecinas.
- */
-.fav-rail__item figcaption {
-  font-family: var(--font-display); font-size: var(--text-md); padding-top: var(--space-3);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.fav-rail__item p { margin: var(--space-1) 0 0; }
-
-.rail { position: relative; }
-/*
- * Bordes lisos, sin círculo: sólo la flecha. Un degradado hacia el fondo del
- * diálogo se adelanta a la flecha, así el contenido de la foto ya se apagó
- * antes de llegar a esa franja — la flecha nunca queda encima de la imagen.
- */
-.rail::before, .rail::after {
-  content: ''; position: absolute; top: 0; bottom: var(--space-5); width: 44px; z-index: 1; pointer-events: none;
-}
-.rail::before { left: 0; background: linear-gradient(to right, var(--paper), transparent); }
-.rail::after { right: 0; background: linear-gradient(to left, var(--paper), transparent); }
-/* Al principio o al final del riel no hay nada apagándose de ese lado. */
-.rail.rail--start::before { display: none; }
-.rail.rail--end::after { display: none; }
-.rail__arrow {
-  /* 168px de ancho, 3∶4 → 224px de foto; el punto medio es 112px. */
-  position: absolute; top: 112px;
-  transform: translateY(-50%);
-  width: 40px; height: 40px;
-  display: grid; place-items: center;
-  background: none; border: 0; color: var(--ink);
-  z-index: 2;
-}
-.rail__arrow svg { width: 28px; height: 28px; }
-.rail__arrow--prev { left: 0; }
-.rail__arrow--next { right: 0; }
-
 /* ── la retícula de la vendedora ───────────────────────────────────────── */
 /* Más apretada que el catálogo del kiosco: aquí se compara, no se pasea. */
 .grid--tight { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--space-9); padding-bottom: var(--space-9); }
@@ -446,8 +356,6 @@ a.chip, a.btn-main, a.btn-quiet { text-decoration: none; }
 }
 .pick-card .brand { color: var(--ink-faint); font-size: var(--text-sm); margin-top: var(--space-1); }
 .pick-card .price { margin-top: var(--space-3); font-size: var(--text-lg); color: var(--ink); }
-.pick-card.is-taken { opacity: .55; }
-.pick-card.is-taken .art { filter: grayscale(1); }
 /*
  * El marco va en un pseudo-elemento aparte, no en el box-shadow de la propia
  * tarjeta: ese box-shadow pinta en la misma capa que el fondo, DEBAJO de la
@@ -634,12 +542,10 @@ a.chip, a.btn-main, a.btn-quiet { text-decoration: none; }
 }
 
 .toast { position: sticky; bottom: var(--space-9); margin: 0 var(--gutter); padding: var(--space-8) var(--space-11); border-radius: var(--radius); background: var(--sage); color: #fff; }
-.toast--clay { background: var(--clay); }
 
 /* ── reporte ───────────────────────────────────────────────────────────── */
 /* El embudo del periodo: entraron, se probaron, compraron. */
 .funnel { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-9); margin-bottom: var(--space-13); }
-.funnel--2 { grid-template-columns: repeat(2, 1fr); }
 .funnel--3 { grid-template-columns: repeat(3, 1fr); }
 .funnel > div {
   background: var(--paper); border: 1px solid var(--tape); border-radius: var(--radius);
@@ -836,8 +742,8 @@ label .falta { margin-left: var(--space-4); font-size: var(--text-xs); color: va
 
 /* Utilidades pequeñas que antes vivían como estilos sueltos en las pantallas. */
 .row--gap-bottom { margin-bottom: var(--space-9); }
-.pick-card .meta--stack > span { display: block; }
-.hint { color: var(--ink-faint); font-size: var(--text-label); margin: var(--space-3) 0 0; }
+.pick-card .meta--stack, .pick-card .meta--stack > span { display: block; }
+.hint { color: var(--ink-faint); font-size: var(--text-label); min-height: 22px; margin: var(--space-1) 0 0; }
 .row--top-gap { margin-top: var(--space-9); }
 
 /* Ficha de la clienta: ajuste de valor, puntos y comentarios. */
@@ -857,3 +763,20 @@ label .falta { margin-left: var(--space-4); font-size: var(--text-xs); color: va
 .feed__amount.is-plus { color: var(--sage); }
 .feed__amount.is-minus { color: var(--clay); }
 .feed__text { flex: 1; color: var(--ink-soft); overflow-wrap: anywhere; }
+
+/* Respaldo y exportación (Ajustes). */
+.subpanel--first { margin-top: 0; padding-top: 0; border-top: 0; }
+.progress-block { margin: var(--space-8) 0; }
+.progress { height: 12px; border-radius: var(--radius-pill); background: var(--linen); overflow: hidden; }
+.progress__fill { height: 100%; border-radius: var(--radius-pill); background: var(--brass); transition: width .3s ease; }
+.progress__label { margin: var(--space-4) 0 0; font-size: var(--text-md); color: var(--ink-soft); }
+.facts { margin: var(--space-6) 0; padding-left: 1.2em; color: var(--ink-soft); }
+.facts li { margin: var(--space-3) 0; }
+a.btn-main, a.btn-quiet { text-decoration: none; }
+/* Una acción secundaria pequeña, de texto: «Desconectar». */
+.btn-link { background: none; border: 0; color: var(--ink-faint); text-decoration: underline; min-height: var(--tap-quiet); padding: 0 var(--space-6); }
+.btn-link--small { font-size: var(--text-label); }
+.btn-link[disabled] { opacity: .35; }
+.signed + p, .signed ~ .state { margin: var(--space-6) 0 var(--space-7); }
+.subpanel > .row, .subpanel > .state { margin-top: var(--space-7); }
+.panel > .hint + .signed { margin-top: var(--space-8); }

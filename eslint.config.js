@@ -16,7 +16,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['worker/**/*.ts'],
+    files: ['worker/**/*.ts', 'shared/**/*.ts'],
     languageOptions: { globals: globals.worker },
   },
   {

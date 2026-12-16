@@ -394,6 +394,13 @@ right after a deploy, this is the first thing to check — re-run the migration
 command above; it is always safe to run again ([§"Is it safe to run
 twice?"](#is-it-safe-to-run-twice)).
 
+## 13. Google Drive backup (optional)
+
+"Descargar todo" works with no setup. The weekly Google Drive backup needs a
+Google OAuth client and two secrets, `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET`. The steps are in [BACKUP.md](BACKUP.md). The cron in
+`wrangler.toml` now runs every 10 minutes; that stays within the free plan.
+
 ---
 
 ## Smoke test on the tablet

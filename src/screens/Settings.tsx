@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { get, patch, post } from '../lib/api'
 import { bytes, parseMoney } from '../lib/format'
 import { useNavigate } from '../lib/router'
+import { BackupCard } from './Backup'
 import { ActionButton } from '../components/ActionButton'
 import { Field } from '../components/Field'
 import { Screen } from '../components/Screen'
@@ -66,6 +67,7 @@ export function Settings() {
         <p className="lede">Todo lo que se cambia aquí queda registrado en la bitácora: quién, qué y cuándo.</p>
 
         <StorageCard storage={storage} />
+        <BackupCard />
         <Pins users={data.users} />
         <StoreRules store={data.store} onSaved={load} />
         <Retention store={data.store} floors={data.retention_floors} onSaved={load} />
@@ -286,9 +288,9 @@ function Retention({ store, floors, onSaved }: { store: Store; floors: Record<st
         <b>Archivar antes de borrar</b>
       </label>
       {form.archive_before_delete && form.archive_target === 'gdrive' && (
-        <p className="state late" style={{ marginBottom: 'var(--space-9)' }}>
-          El archivador de Google Drive todavía no existe: mientras no exista, el borrado por
-          retención se va a negar y va a decir por qué. Nada se pierde.
+        <p className="hint row--gap-bottom">
+          Una foto sólo se borra por retención después de subirse al respaldo de Google Drive (ver «Respaldo y
+          exportación» arriba). Mientras no esté respaldada, el borrado se niega y dice por qué. Nada se pierde.
         </p>
       )}
 

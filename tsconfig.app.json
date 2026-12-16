@@ -6,5 +6,5 @@
     "outDir": ".tsbuild/app",
     "types": []
   },
-  "include": ["src"]
+  "include": ["src", "shared"]
 }
