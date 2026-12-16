@@ -1,12 +1,17 @@
 import { copyFileSync, existsSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { spawn, type ChildProcess } from 'node:child_process'
+import type { Server } from 'node:http'
+import { startFakeDrive } from './fakeDrive'
 
 const STATE = '.wrangler/test-state'
 /** El puerto se escribe aquí para que los archivos de prueba lo lean. */
 const PORT_FILE = '.wrangler/test-port'
 
 let worker: ChildProcess | null = null
+let drive: Server | null = null
+/** El puerto del Drive falso, para las pruebas del respaldo. */
+const DRIVE_PORT_FILE = '.wrangler/test-drive-port'
 
 function run(cmd: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -51,7 +56,15 @@ export async function setup(): Promise<void> {
 
   // `detached` da un grupo de procesos propio: al terminar se baja wrangler
   // completo, no sólo el envoltorio de npx, y el puerto queda libre.
-  worker = spawn('npx', ['wrangler', 'dev', '--port', String(port), '--local', '--persist-to', STATE], {
+  // El respaldo de Google Drive habla con un Drive falso local, nunca con Google.
+  const fake = await startFakeDrive()
+  drive = fake.server
+  writeFileSync(DRIVE_PORT_FILE, String(fake.port))
+  const google = `http://127.0.0.1:${fake.port}`
+  const vars = ['GOOGLE_CLIENT_ID:prueba', 'GOOGLE_CLIENT_SECRET:prueba', `GOOGLE_API_BASE:${google}`, `GOOGLE_OAUTH_BASE:${google}`, `GOOGLE_ACCOUNTS_BASE:${google}`]
+    .flatMap((v) => ['--var', v])
+
+  worker = spawn('npx', ['wrangler', 'dev', '--port', String(port), '--local', '--persist-to', STATE, ...vars], {
     stdio: 'ignore',
     detached: true,
   })
@@ -119,6 +132,7 @@ async function seedItemPhotos(base: string): Promise<void> {
 }
 
 export async function teardown(): Promise<void> {
+  drive?.close()
   if (worker?.pid) {
     try {
       process.kill(-worker.pid, 'SIGTERM')

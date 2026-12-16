@@ -6,7 +6,7 @@ owner-only, both covering **both stores**:
 | | What it is | Needs setup? |
 |---|---|---|
 | **Descargar todo** | One ZIP with every table as Excel (all records + one sheet per month), every photo in named folders, the raw tables as CSV, and a `LEEME.txt` explaining it all. | No. Works as soon as this version is deployed. |
-| **Weekly Google Drive backup** | The same structure, kept up to date in a Drive folder called `Soy Única - respaldo`, plus a dated copy of the spreadsheets every week under `Copias semanales/`. | Yes, once: a Google OAuth client (below), then one click on **Conectar Google Drive**. |
+| **Weekly Google Drive backup** | The same structure, one folder per week inside `Soy Única - respaldo` (the last 4 weeks). | Yes, once: a Google OAuth client (below), then one click on **Conectar Google Drive**. |
 
 Everything runs on the **Cloudflare free plan**. No paid plan is needed.
 
@@ -119,23 +119,43 @@ Connecting a **different** account uploads everything again into the new one.
 
 ---
 
-## How the weekly backup runs on the free plan
+## How the Drive backup is organised
 
-- **Photos**: the Worker's scheduled job runs every 10 minutes and uploads a
-  small batch (about 12 photos, within the free plan's limits). That is roughly
-  1,700 photos a day with no device switched on. Each uploaded photo is marked
-  in `files.archived_at`. That mark is also what lets the retention cleanup
-  delete old photos, because nothing is deleted before it is backed up.
-- **Spreadsheets** (Excel, CSV, LEEME): these are too heavy to build within the
-  free plan's 10 ms on the server, so the browser builds them. This happens
-  automatically, in the background, the first time an owner opens the app
-  after 7 days. The current files in Drive are replaced (Drive keeps their
-  version history) and a dated copy goes to `Copias semanales/AAAA-MM-DD/`.
-- **Respaldar ahora** in Ajustes does both at once, with a progress bar. It is
-  useful right after connecting, to upload the whole photo backlog while the
-  screen stays open.
-- The Drive section in Ajustes shows the last sheet copy, how many photos are
-  backed up or pending, and the last error if something failed.
+```
+Soy Única - respaldo/
+  2026-12-14/        ← this week (the Monday): spreadsheets, CSV, LEEME and all photos
+    LEEME.txt · Ajustes.xlsx · Bitácora.xlsx · Datos originales/
+    MTY/  (Excel + Fotos/)     CDMX/  (Excel + Fotos/)
+  2026-12-07/        ← previous weeks: their spreadsheets as they were that week
+  …                  ← only the last 4 weeks are kept
+```
+
+- The root only holds week folders; each week looks exactly like the ZIP from
+  "Descargar todo".
+- Photos never change, so they aren't uploaded again every week: when a new
+  week starts, the `Fotos` folder of each store is **moved** into the new week
+  (one Drive call). Older weeks keep only their spreadsheets.
+- **If the backup is put in the trash** (the whole folder, a week, or a Fotos
+  folder), the next run notices it and rebuilds the backup in new folders,
+  uploading the photos again. A single spreadsheet sent to the trash is
+  re-created on the next sync. Emptying the trash isn't needed.
+- A backup in the old layout (MTY/, CDMX/, Copias semanales/ loose in the root)
+  is reorganised automatically on the first sync: photos move into the week
+  folder and the loose items go to the trash.
+
+## How the backup runs on the free plan
+
+- **Photos**: the Worker's scheduled job runs every 10 minutes. It checks that
+  the backup is still in Drive, then uploads up to 30 photos, 6 at a time. The
+  first sync of a large catalogue takes a while because it also creates one
+  folder per dress; after that only new photos are sent. Each uploaded photo is
+  marked in `files.archived_at`, which is also what lets the retention cleanup
+  delete old photos (nothing is deleted before it is backed up).
+- **Spreadsheets** (Excel, CSV, LEEME): too heavy to build within the free
+  plan's 10 ms on the server, so the browser builds them, automatically and in
+  the background the first time an owner opens the app after 7 days. They go
+  into this week's folder; syncing again the same week replaces them.
+- **Sincronizar ahora** in Ajustes does both at once, with a progress bar.
 
 Local development: the redirect URI the Worker computes behind Vite may not
 match the address you browse. Set `PUBLIC_URL=http://localhost:5180` in

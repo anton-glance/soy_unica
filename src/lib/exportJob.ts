@@ -272,6 +272,9 @@ export async function uploadSheetsToDrive(onProgress: (label: string, fraction: 
   const { tables, files } = await fetchAllData(signal, (_label, f) => onProgress('Preparando las hojas…', 0.4 * f))
   const built = await buildExport(tables, files, at, () => onProgress('Preparando las hojas…', 0.45))
   const outs: OutFile[] = built.files
+  // La carpeta de la semana primero (y la mudanza de las fotos, si es semana nueva).
+  const begin = await fetchRetry(`/gdrive/begin?week=${weekOf(at)}`, signal, undefined, { method: 'POST' })
+  if (!begin.ok) throw new ExportError(((await begin.json().catch(() => ({}))) as { error?: string }).error ?? 'No se pudo preparar el respaldo.')
   for (const [i, out] of outs.entries()) {
     onProgress(`Subiendo hojas: ${i + 1} de ${outs.length}`, 0.5 + 0.5 * (i / outs.length))
     const res = await fetchRetry(`/gdrive/sheet?path=${encodeURIComponent(out.path)}&week=${weekOf(at)}`, signal, undefined, {

@@ -4,7 +4,7 @@ import { one, run } from '../lib/db'
 import { badRequest, conflict } from '../lib/errors'
 import { requireOwner } from '../lib/auth'
 import { auditStmt } from '../lib/audit'
-import { DriveError, authUrl, checkState, completeConnection, disconnect, driveConfigured, makeState, pruneWeeklyCopies, putSheet, rootFolderUrl, runPhotoBatch } from '../lib/gdrive'
+import { DriveError, authUrl, beginWeek, checkState, completeConnection, disconnect, driveConfigured, makeState, putSheet, rootFolderUrl, runPhotoBatch } from '../lib/gdrive'
 
 /**
  * Respaldo semanal en Google Drive. Todo es de la dueña.
@@ -117,9 +117,22 @@ app.post('/sheet', async (c) => {
   return c.json({ ok: true })
 })
 
+/**
+ * Antes de subir las hojas: deja lista la carpeta de la semana (revisa la
+ * papelera, muda las fotos a la semana nueva, acomoda el formato viejo y borra
+ * las semanas de más).
+ */
+app.post('/begin', async (c) => {
+  try {
+    return c.json({ week: await beginWeek(c.env, c.req.query('week') ?? '') })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'No se pudo preparar el respaldo.'
+    await run(c.env.DB, `UPDATE gdrive_auth SET last_error = ?, last_error_at = ? WHERE id = 1`, message, new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'))
+    throw conflict(message, 'drive_failed')
+  }
+})
+
 app.post('/sheets-done', async (c) => {
-  // Las copias semanales de hace más de 4 semanas se borran.
-  try { await pruneWeeklyCopies(c.env) } catch { /* se reintenta la próxima vez */ }
   await run(c.env.DB, `UPDATE gdrive_auth SET last_sheets_at = ?, last_error = NULL, last_error_at = NULL WHERE id = 1`,
     new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'))
   return c.json({ ok: true })

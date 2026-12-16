@@ -149,12 +149,6 @@ describe('residuos', () => {
 })
 
 describe('Google Drive', () => {
-  it('sin configurar lo dice, y no deja conectar', async () => {
-    const status = await owner.get<{ configured: boolean; connected: boolean }>('/api/gdrive/status')
-    expect(status).toMatchObject({ configured: false, connected: false })
-    expect((await owner.refusal('/api/gdrive/connect', undefined, 'GET')).status).toBe(409)
-  })
-
   it('es sólo de la dueña', async () => {
     expect((await seller.refusal('/api/gdrive/status', undefined, 'GET')).status).toBe(403)
   })
