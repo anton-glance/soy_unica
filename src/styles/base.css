@@ -793,3 +793,4 @@ a.btn-main, a.btn-quiet { text-decoration: none; }
 .timeline__item--comment .timeline__text { color: var(--ink); }
 .timeline__item--payment_void .timeline__text, .timeline__item--accessory_remove .timeline__text { color: var(--clay); }
 @media (max-width: 640px) { .timeline__item { grid-template-columns: 1fr; gap: var(--space-2); } }
+.drive-title { display: flex; align-items: center; gap: var(--space-6); }

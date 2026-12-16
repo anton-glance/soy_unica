@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { get, post } from '../lib/api'
-import { dateTimeMX } from '../lib/format'
 import { ExportError, cachedPhotoCount, clearPhotoCache, downloadAll, saveBlob, uploadSheetsToDrive, type Progress } from '../lib/exportJob'
 
 /**
@@ -130,15 +129,12 @@ export async function runSheetsIfDue(status: DriveStatus | null, onProgress?: (l
 
 function DriveBackup() {
   const [status, setStatus] = useState<DriveStatus | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState<{ label: string; fraction: number } | null>(null)
-  const [notice, setNotice] = useState<string | null>(() => {
+  const [error, setError] = useState<string | null>(() => {
     const result = new URLSearchParams(window.location.search).get('drive')
-    if (!result) return null
-    return result === 'ok' ? 'Google Drive quedó conectado. El respaldo ya corre solo.'
-      : result === 'cancelado' ? 'Se canceló la conexión con Google.'
-      : `No se pudo conectar: ${result === 'error' ? 'vuelve a intentar.' : result}`
+    if (!result || result === 'ok' || result === 'cancelado') return null
+    return `No se pudo conectar: ${result === 'error' ? 'vuelve a intentar.' : result}`
   })
+  const [busy, setBusy] = useState<{ label: string; fraction: number } | null>(null)
   const stop = useRef(false)
 
   const load = useCallback(async () => {
@@ -174,7 +170,6 @@ function DriveBackup() {
         current = { ...current, photos_pending: r.pending }
         if (r.uploaded === 0) break
       }
-      setNotice('Respaldo al día.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo respaldar.')
     } finally {
@@ -187,65 +182,44 @@ function DriveBackup() {
 
   return (
     <div className="subpanel">
-      <h4>Respaldo semanal en Google Drive</h4>
-      {notice && <p className="state">{notice}</p>}
+      <h4 className="drive-title">
+        Google Drive
+        {status.connected && <span className="pill">Conectado</span>}
+      </h4>
 
-      {!status.configured && (
-        <p className="muted">
-          Falta configurar la conexión con Google en el servidor (lo hace quien instaló el sistema; ver docs/BACKUP.md).
-          Mientras tanto, «Descargar todo» funciona igual.
-          <br />Dirección de regreso para Google: <code className="mono">{status.redirect_uri}</code>
-        </p>
-      )}
+      {!status.configured && <p className="muted">Falta configurar la conexión con Google en el servidor.</p>}
 
       {status.configured && !status.connected && (
-        <>
-          <p className="muted">
-            Cada semana se guarda en Google Drive una copia igual a «Descargar todo», en la carpeta «Soy Única - respaldo».
-            Se conecta una sola vez, desde cualquier tableta, y ya funciona en todas.
-          </p>
-          {status.email && <p className="hint">Antes estaba conectado a {status.email}.</p>}
-          <a className="btn-main" href="/api/gdrive/connect">Conectar Google Drive</a>
-        </>
+        <a className="btn-main" href="/api/gdrive/connect">Conectar Google Drive</a>
       )}
 
       {status.connected && (
         <>
-          <p>Conectado a <b>{status.email ?? 'Google Drive'}</b>{status.connected_at && <span className="muted"> · desde {dateTimeMX(status.connected_at)}{status.connected_by ? ` · por ${status.connected_by}` : ''}</span>}</p>
-          <ul className="facts">
-            <li>Hojas de Excel: {status.last_sheets_at ? `última copia ${dateTimeMX(status.last_sheets_at)}` : 'todavía no se han copiado'}{status.sheets_due ? ' · toca esta semana' : ''}</li>
-            <li>Fotos: {status.photos_done.toLocaleString('es-MX')} respaldadas{status.photos_pending > 0 ? ` · ${status.photos_pending.toLocaleString('es-MX')} en fila (se suben solas cada 10 minutos)` : ' · al día'}</li>
-          </ul>
-          {status.last_error && <p className="state late">Último problema ({dateTimeMX(status.last_error_at)}): {status.last_error}</p>}
+          <p className="muted">Conectado a {status.email ?? 'Google Drive'}</p>
           {busy && (
             <div className="progress-block">
               <Bar fraction={busy.fraction} />
               <p className="progress__label">{busy.label}</p>
             </div>
           )}
-          {error && <p className="err" role="alert">{error}</p>}
           <div className="row">
             {busy
               ? <button type="button" className="btn-quiet" onClick={() => { stop.current = true }}>Detener</button>
-              : <button type="button" className="btn-main" onClick={() => void backupNow()}>Respaldar ahora</button>}
+              : <button type="button" className="btn-main" onClick={() => void backupNow()}>Sincronizar ahora</button>}
             <button
-              type="button" className="btn-link btn-link--small" disabled={Boolean(busy)}
+              type="button" className="btn-quiet" disabled={Boolean(busy)}
               onClick={async () => {
-                if (!window.confirm('¿Desconectar Google Drive? Lo que ya está en Drive se queda ahí; el respaldo deja de correr hasta que se vuelva a conectar.')) return
+                if (!window.confirm('¿Desconectar Google Drive?')) return
                 await post('/gdrive/disconnect')
-                setNotice('Google Drive quedó desconectado.')
                 await load()
               }}
             >
               Desconectar
             </button>
           </div>
-          <p className="hint">
-            Las hojas se copian cada semana la primera vez que la dueña abre el sistema; las fotos se suben solas, sin que
-            ninguna tableta tenga que estar prendida.
-          </p>
         </>
       )}
+      {error && <p className="err" role="alert">{error}</p>}
     </div>
   )
 }
