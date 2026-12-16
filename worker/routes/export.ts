@@ -39,6 +39,7 @@ export const EXPORT_TABLES: Record<string, { hidden?: string[] }> = {
   contracts: {},
   contract_items: {},
   contract_adjustments: {},
+  contract_comments: {},
   installments: {},
   payments: {},
   payment_files: {},

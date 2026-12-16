@@ -9,7 +9,7 @@ import { signedContract } from './helpers/contract'
  */
 
 interface Detail {
-  contract: { id: number; status: string; total_cents: number; notes: string | null }
+  contract: { id: number; status: string; total_cents: number }
   customer: { id: number }
   ledger: { total_cents: number; paid_cents: number; balance_cents: number; coverage: { amount_cents: number }[] }
   adjustments: { delta_cents: number; reason: string; total_before_cents: number; total_after_cents: number }[]
@@ -68,10 +68,20 @@ describe('ajustar el valor del contrato', () => {
   })
 })
 
-describe('comentarios del contrato', () => {
-  it('se guardan y se leen con el contrato', async () => {
-    await seller.post(`/api/contracts/${folio}/notes`, { notes: 'Prefiere WhatsApp por la tarde.' })
-    expect((await detail()).contract.notes).toBe('Prefiere WhatsApp por la tarde.')
+describe('comentarios e historial', () => {
+  it('un comentario vacío no se guarda', async () => {
+    expect((await seller.refusal(`/api/contracts/${folio}/comments`, { body: '   ' })).status).toBe(400)
+  })
+
+  it('el comentario guardado queda en el historial junto con lo demás del contrato', async () => {
+    await seller.post(`/api/contracts/${folio}/comments`, { body: 'Prefiere WhatsApp por la tarde.' })
+    const { timeline } = await seller.get<{ timeline: { kind: string; text: string; by: string | null }[] }>(`/api/contracts/${folio}`)
+    expect(timeline[0]).toMatchObject({ kind: 'comment', text: 'Prefiere WhatsApp por la tarde.' })
+    const kinds = new Set(timeline.map((e) => e.kind))
+    for (const k of ['client', 'contract', 'document', 'payment', 'adjust']) expect(kinds).toContain(k)
+    // El ajuste trae su motivo, y el pago dice cómo se pagó.
+    expect(timeline.some((e) => e.kind === 'adjust' && e.text.includes('Mangas extra acordadas'))).toBe(true)
+    expect(timeline.find((e) => e.kind === 'payment')?.text).toMatch(/recibido en efectivo/)
   })
 })
 

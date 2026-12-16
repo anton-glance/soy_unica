@@ -50,8 +50,8 @@ time. The tablet does the rest:
   Ajustes again and tapping **Continuar la descarga** picks up where it stopped.
   Photos already saved are not downloaded again;
 - the progress bar shows photos and megabytes;
-- **Liberar espacio de la tableta** deletes the saved copies from that device.
-  It deletes nothing from the system.
+- once a download finishes, the copies saved on the device delete themselves;
+  they only exist to resume an interrupted download.
 
 The ZIP is "stored" (uncompressed), because the photos are already compressed.
 It switches to ZIP64 automatically past 4 GB.
