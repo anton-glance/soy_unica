@@ -14,10 +14,10 @@ import { Field } from '../components/Field'
 type Sign = 1 | -1
 
 /** [+ Sumar] [− Restar] y la cantidad, en un renglón. */
-function SignedAmount({ sign, onSign, value, onValue, label, placeholder, money: isMoney = true, children }: {
+function SignedAmount({ sign, onSign, value, onValue, label, money: isMoney = true, children }: {
   sign: Sign; onSign: (s: Sign) => void
   value: string; onValue: (v: string) => void
-  label: string; placeholder: string; money?: boolean
+  label: string; money?: boolean
   children?: ReactNode
 }) {
   return (
@@ -28,7 +28,7 @@ function SignedAmount({ sign, onSign, value, onValue, label, placeholder, money:
       </div>
       <input
         type="text" inputMode={isMoney ? 'decimal' : 'numeric'} className="money signed__input" aria-label={label}
-        value={value} onChange={(e) => onValue(e.target.value)} placeholder={placeholder} autoComplete="off"
+        value={value} onChange={(e) => onValue(e.target.value)} autoComplete="off"
       />
       {children}
     </div>
@@ -73,7 +73,7 @@ export function ContractTotal({ folio, total, paid, canAdjust, onDone }: {
 
       {open && (
         <>
-          <SignedAmount sign={sign} onSign={setSign} value={amount} onValue={setAmount} label="Monto del ajuste" placeholder="0.00">
+          <SignedAmount sign={sign} onSign={setSign} value={amount} onValue={setAmount} label="Monto del ajuste">
             <button type="button" className="btn-main" disabled={cents <= 0 || belowPaid || after < 0} onClick={() => setAsking(true)}>
               Aplicar
             </button>
@@ -111,7 +111,7 @@ export function ContractTotal({ folio, total, paid, canAdjust, onDone }: {
             {(id) => (
               <textarea
                 id={id} autoFocus value={reason} onChange={(e) => setReason(e.target.value)}
-                placeholder="Descuento autorizado, cambio de modelo, cargo extra…"
+               
               />
             )}
           </Field>
@@ -180,7 +180,9 @@ const POINT_KIND: Record<string, string> = { manual: '', payment: 'Pago con punt
  * ficha de un contrato sus movimientos van en el historial general
  * (`showFeed` apagado); en la ficha de una clienta sin contrato se listan aquí.
  */
-export function PointsPanel({ customerId, onChange, showFeed = false }: { customerId: number; onChange?: (balance: number) => void; showFeed?: boolean }) {
+export function PointsPanel({ customerId, onChange, onSaved, showFeed = false }: {
+  customerId: number; onChange?: (balance: number) => void; onSaved?: () => Promise<void>; showFeed?: boolean
+}) {
   const [data, setData] = useState<{ balance: number; entries: PointsEntry[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [sign, setSign] = useState<Sign>(1)
@@ -207,13 +209,12 @@ export function PointsPanel({ customerId, onChange, showFeed = false }: { custom
       </div>
       {error && <p className="err">{error}</p>}
 
-      <SignedAmount sign={sign} onSign={setSign} value={amount} onValue={setAmount} label="Puntos" placeholder="500" money={false} />
-      {amount.trim() !== '' && points === 0 && <p className="err">Sólo números enteros.</p>}
+      <SignedAmount sign={sign} onSign={setSign} value={amount} onValue={setAmount} label="Puntos" money={false} />
       {points > 0 && (
         <>
           {tooMany && <p className="state late">Sólo tiene {balance} puntos: no se le pueden restar {points}.</p>}
           <Field label={sign === 1 ? '¿Por qué se suman? (obligatorio)' : '¿Por qué se restan? (obligatorio)'}>
-            {(id) => <textarea id={id} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Recomendó a una amiga, cortesía, corrección…" />}
+            {(id) => <input id={id} type="text" value={reason} onChange={(e) => setReason(e.target.value)} />}
           </Field>
           <div className="panel-actions">
             <ActionButton
@@ -223,6 +224,8 @@ export function PointsPanel({ customerId, onChange, showFeed = false }: { custom
                 const next = await post<{ balance: number; entries: PointsEntry[] }>(`/points/${customerId}`, { points: sign * points, reason: reason.trim() })
                 setData(next); onChange?.(next.balance)
                 setAmount(''); setReason(''); setSign(1)
+                // El movimiento va al historial de la ficha: se recarga.
+                await onSaved?.()
                 setToast(`${sign === 1 ? 'Se sumaron' : 'Se restaron'} ${points} puntos. Saldo: ${next.balance}.`)
                 window.setTimeout(() => setToast(null), 4000)
               }}

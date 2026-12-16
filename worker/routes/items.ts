@@ -9,6 +9,7 @@ import { canTransition, deriveStatus, reviewFields, type ItemAction, type ItemSt
 import { balanceOf } from '../lib/payments'
 import { nowIso, todayISO } from '../lib/dates'
 import { csvResponse, toCsv } from '../lib/csv'
+import { deleteIfUnlinked } from '../lib/files'
 
 const app = new Hono<AppEnv>()
 
@@ -395,6 +396,7 @@ app.put('/:id{[0-9]+}/photos', async (c) => {
   const markedIndex = photos.findIndex((p) => p.is_primary)
   const primary = ids.length === 0 ? null : (ids[markedIndex === -1 ? 0 : Math.min(markedIndex, ids.length - 1)] as string)
 
+  const before = (await all<{ file_id: string }>(c.env.DB, `SELECT file_id FROM item_photos WHERE item_id = ?`, item.id)).map((r) => r.file_id)
   const writes = [stmt(c.env.DB, `DELETE FROM item_photos WHERE item_id = ?`, item.id)]
   ids.forEach((fileId, i) => {
     writes.push(stmt(
@@ -406,6 +408,9 @@ app.put('/:id{[0-9]+}/photos', async (c) => {
   writes.push(auditStmt(c.env.DB, { session: s, entity: 'item', entityId: item.id, action: 'photos', after: { photos: ids.length } }))
   await c.env.DB.batch(writes)
   await markReview(c.env.DB, item.id)
+  // Las fotos que se quitaron o reemplazaron se borran, si ya no son de nada
+  // más; antes se quedaban guardadas para siempre, sueltas.
+  await deleteIfUnlinked(c.env.DB, c.env.R2, before.filter((id) => !ids.includes(id)))
 
   return c.json({ photos: ids.length })
 })
@@ -477,10 +482,13 @@ app.delete('/:id{[0-9]+}', requireOwner, async (c) => {
   const s = c.get('session')
   const item = await loadItem(c.env.DB, s.store, Number(c.req.param('id')))
   if (item.contract_id) throw conflict('Ese vestido está en un contrato. Retíralo del inventario en lugar de borrarlo.')
+  const photos = (await all<{ file_id: string }>(c.env.DB, `SELECT file_id FROM item_photos WHERE item_id = ?`, item.id)).map((r) => r.file_id)
   await c.env.DB.batch([
     stmt(c.env.DB, `DELETE FROM items WHERE id = ? AND store_id = ?`, item.id, s.store),
     auditStmt(c.env.DB, { session: s, entity: 'item', entityId: item.id, action: 'delete', before: item }),
   ])
+  // Sus fotos se van con él.
+  await deleteIfUnlinked(c.env.DB, c.env.R2, photos)
   return c.json({ ok: true })
 })
 

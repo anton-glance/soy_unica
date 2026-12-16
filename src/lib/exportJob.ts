@@ -144,6 +144,17 @@ export async function fetchAllData(signal?: AbortSignal, onProgress?: (label: st
 
 // ─────────────────────────────────────────────────── descargar todo (ZIP) ──
 const PHOTO_CONCURRENCY = 4
+const PROGRESS_KEY = 'su:export-progress'
+
+/** Hasta dónde llegó una descarga que no terminó (para mostrar su barra). */
+export function savedProgress(): Progress | null {
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY)
+    return raw ? JSON.parse(raw) as Progress : null
+  } catch {
+    return null
+  }
+}
 
 export function exportFolderName(at = new Date()): string {
   const d = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`
@@ -153,7 +164,12 @@ export function exportFolderName(at = new Date()): string {
 export async function downloadAll(onProgress: (p: Progress) => void, signal: AbortSignal): Promise<{ blob: Blob; name: string; missing: string[] }> {
   const at = new Date()
   const base = { photosDone: 0, photosTotal: 0, bytesDone: 0, bytesTotal: 0 }
-  const report = (p: Partial<Progress> & Pick<Progress, 'phase' | 'label' | 'fraction'>) => onProgress({ ...base, ...p })
+  const report = (p: Partial<Progress> & Pick<Progress, 'phase' | 'label' | 'fraction'>) => {
+    const full = { ...base, ...p }
+    // Lo que va, para que una descarga cortada muestre su barra al volver.
+    try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(full)) } catch { /* sin espacio, ni modo */ }
+    onProgress(full)
+  }
 
   // 1. Datos (≈5 % de la barra).
   const { tables, files } = await fetchAllData(signal, (label, f) => report({ phase: 'data', label, fraction: 0.05 * f }))
@@ -212,7 +228,15 @@ export async function downloadAll(onProgress: (p: Progress) => void, signal: Abo
         `Estas fotos aparecen en el sistema pero ya no estaban guardadas (por ejemplo, las borró la retención):\n\n${missing.join('\n')}\n`))
     }
     const blob = zip.finish()
-    report({ phase: 'done', label: 'Listo', fraction: 1, photosDone: total, photosTotal: total })
+    // Las que no estaban se avisan, para que la limpieza quite sus renglones.
+    if (missing.length > 0) {
+      await fetch('/api/export/missing', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: missing }),
+      }).catch(() => undefined)
+    }
+    onProgress({ ...base, phase: 'done', label: 'Listo', fraction: 1, photosDone: total, photosTotal: total })
+    localStorage.removeItem(PROGRESS_KEY)
     return { blob, name: `${root}.zip`, missing }
   } finally {
     db.close()

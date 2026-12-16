@@ -130,7 +130,67 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
   const contractsByCustomer = groupBy(t('contracts'), (c) => id(c.customer_id))
   const filesByPayment = groupBy(t('payment_files'), (pf) => id(pf.payment_id))
   const photosByItem = groupBy(t('item_photos'), (p) => id(p.item_id))
+  const installmentsByContract = groupBy(t('installments'), (x) => id(x.contract_id))
+  const sessionsByCustomer = groupBy(t('kiosk_sessions'), (x) => id(x.customer_id))
+  const docsByContract = groupBy(photos.filter((p) => p.contract_id !== null && p.kind !== 'receipt'), (p) => p.contract_id)
   const livePaid = (cid: number | null) => (paymentsByContract.get(cid) ?? []).filter((p) => !p.voided_at).reduce((a, p) => a + n(p.amount_cents), 0)
+
+  /** Nombre de la hoja de una clienta: «17 Ana Pérez» (≤ 31, sin caracteres que Excel no acepta). */
+  const clientSheetName = (c: Row) => `${id(c.id)} ${customerName(c.id)}`.replace(/[[\]:*?/\\]/g, '-').slice(0, 31).trim()
+
+  function clientSheet(c: Row, store: StoreId): Sheet {
+    const cid = id(c.id)
+    const rows: Cell[][] = []
+    const section = (title: string, head: string[], body: Cell[][]) => {
+      if (body.length === 0) return
+      rows.push([], [{ bold: title }], head.map((h) => ({ bold: h })), ...body)
+    }
+    rows.push([{ text: '← Todas las clientas', sheet: 'Todo' }], [], [{ bold: 'Clienta' }])
+    rows.push(['Clienta ID', cid], ['Nombre', s(c.name)], ['Apellido', s(c.apellido)], ['Teléfono', s(c.phone)],
+      ['Fecha de boda', date(c.wedding_date)], ['Alta', datetime(c.created_at)],
+      ['Puntos', (pointsByCustomer.get(cid) ?? []).reduce((a, p) => a + n(p.points), 0)])
+    if (s(c.source)) rows.push(['Origen', s(c.source)])
+    if (s(c.notes)) rows.push(['Notas', s(c.notes)])
+
+    for (const k of (contractsByCustomer.get(cid) ?? []).sort((a, b) => n(a.id) - n(b.id))) {
+      const kid = id(k.id)
+      const paid = livePaid(kid)
+      const folder = contractFolder({ id: n(k.id), folio: s(k.folio), customer_name: customerName(cid) })
+      rows.push([], [{ bold: `Contrato ${s(k.folio)}` }])
+      rows.push(['Contrato ID', kid], ['Estado', CONTRACT_STATUS[s(k.status)] ?? s(k.status)], ['Firmado', datetime(k.signed_at)],
+        ['Plan', s(k.plan_name)], ['Vendedora', users.get(id(k.seller_id)) ?? ''], ['Precio de lista', money(k.list_total_cents)],
+        ['Descuento', money(k.discount_cents)],
+        ['Ajustes de valor', money((adjByContract.get(kid) ?? []).reduce((a, x) => a + n(x.delta_cents), 0))],
+        ['Total', money(k.total_cents)], ['Pagado', money(paid)], ['Saldo', money(n(k.total_cents) - paid)],
+        ['Carpeta de documentos', { text: folder, href: folder }])
+      section('Lo que se llevó', ['Tipo', 'Descripción', 'Precio', 'Agregado después'],
+        (linesByContract.get(kid) ?? []).map((l) => [LINE[s(l.line_kind)] ?? s(l.line_kind), s(l.description), money(l.price_cents), datetime(l.added_at)]))
+      section('Plan de pagos', ['Número', 'Vence', 'Monto'],
+        (installmentsByContract.get(kid) ?? []).sort((a, b) => n(a.seq) - n(b.seq))
+          .map((x) => [n(x.seq), x.due_type === 'on_pickup' ? 'Al recoger' : date(x.due_date), money(x.amount_cents)]))
+      section('Pagos', ['Fecha', 'Monto', 'Forma de pago', 'Nota', 'Cobró', 'Cancelado', 'Motivo de cancelación', 'Comprobante'],
+        (paymentsByContract.get(kid) ?? []).map((p) => {
+          const file = (filesByPayment.get(id(p.id)) ?? [])[0]
+          const path = file ? inStore(pathById.get(s(file.file_id)) ?? '', store) : ''
+          return [date(p.paid_at), money(p.amount_cents), METHOD[s(p.method)] ?? s(p.method), s(p.receipt_folio),
+            users.get(id(p.collected_by)) ?? '', datetime(p.voided_at), s(p.void_reason), path ? { text: 'Ver foto', href: path } : null]
+        }))
+      section('Ajustes de valor', ['Fecha', 'Ajuste', 'Total antes', 'Total después', 'Motivo', 'Registró'],
+        (adjByContract.get(kid) ?? []).map((x) => [datetime(x.created_at), money(x.delta_cents), money(x.total_before_cents),
+          money(x.total_after_cents), s(x.reason), users.get(id(x.created_by)) ?? '']))
+      section('Comentarios', ['Fecha', 'Escribió', 'Comentario'],
+        (commentsByContract.get(kid) ?? []).map((x) => [datetime(x.created_at), users.get(id(x.created_by)) ?? '', s(x.body)]))
+      section('Documentos', ['Documento', 'Fecha', 'Foto'],
+        (docsByContract.get(kid) ?? []).map((d) => [FILE_KIND[d.kind] ?? d.kind, datetime(d.created_at), { text: 'Ver foto', href: inStore(d.path, store) }]))
+    }
+
+    section('Puntos', ['Fecha', 'Puntos', 'Tipo', 'Motivo', 'Registró'],
+      (pointsByCustomer.get(cid) ?? []).map((p) => [datetime(p.created_at), n(p.points), POINTS_KIND[s(p.kind)] ?? s(p.kind), s(p.reason), users.get(id(p.created_by)) ?? '']))
+    section('Citas', ['Abierta', 'Cerrada', 'Resultado', 'Motivo', 'Nota'],
+      (sessionsByCustomer.get(cid) ?? []).map((x) => [datetime(x.opened_at), datetime(x.closed_at), OUTCOME[s(x.outcome)] ?? s(x.outcome), s(x.reason), s(x.note)]))
+
+    return { name: clientSheetName(c), columns: ['', '', '', '', '', '', '', ''], rows, plain: true }
+  }
 
   const files: OutFile[] = []
   const add = async (path: string, sheets: Sheet[]) => { files.push({ path, bytes: await buildXlsx(sheets) }) }
@@ -146,12 +206,12 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
       {
         name: 'Inventario',
         columns: ['Artículo ID', 'Código', 'Tipo', 'Modelo', 'Marca', 'Talla', 'Corte', 'Color', 'Precio', 'Costo', 'Cantidad',
-          'Estado', 'Adquisición', 'Condición', 'Ubicación', 'Notas', 'Fecha de ingreso', 'Contrato (folio)', 'Fotos',
+          'Estado', 'Adquisición', 'Condición', 'Notas', 'Fecha de ingreso', 'Contrato (folio)', 'Fotos',
           'Carpeta de fotos', 'Por verificar', 'Modificado', 'Alta'],
         rows: storeItems.map((i) => [
           id(i.id), s(i.code), KIND[s(i.kind)] ?? s(i.kind), s(i.name), s(i.brand), s(i.size), s(i.cut), s(i.color),
           money(i.price_cents), money(i.cost_cents), i.quantity === null || i.quantity === undefined ? null : n(i.quantity),
-          ITEM_STATUS[s(i.status)] ?? s(i.status), s(i.acquisition), s(i.condition), s(i.location), s(i.notes),
+          ITEM_STATUS[s(i.status)] ?? s(i.status), s(i.acquisition), s(i.condition), s(i.notes),
           date(i.intake_date), s(contracts.get(id(i.contract_id))?.folio), (photosByItem.get(id(i.id)) ?? []).length,
           (photosByItem.get(id(i.id)) ?? []).length > 0 ? itemFolder({ id: n(i.id), code: s(i.code), name: s(i.name) }) : '',
           s(i.review_fields), datetime(i.modified_at), datetime(i.created_at),
@@ -167,39 +227,34 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
       },
     ])
 
-    // Clientes: todas, y por mes de alta; más sus puntos y sus citas.
+    // Clientes: «Todo» con una fila por clienta y su enlace a una hoja propia
+    // («ficha») con todo lo suyo: datos, cada contrato con lo que se llevó, su
+    // plan, sus pagos, ajustes y comentarios, sus documentos con el enlace a
+    // la foto, sus puntos y sus citas.
     onStep?.(`${F}: Clientes`)
     const storeCustomers = t('customers').filter(mine).sort((a, b) => n(a.id) - n(b.id))
+    const sheetOf = (c: Row) => clientSheetName(c)
+    const fichas: Sheet[] = storeCustomers.map((c) => clientSheet(c, store))
     await add(`${F}/Clientes.xlsx`, [
-      ...withMonths(
-        ['Clienta ID', 'Nombre', 'Apellido', 'Teléfono', 'Fecha de boda', 'Origen', 'Notas', 'Puntos (saldo)', 'Contratos (folios)', 'Alta'],
-        storeCustomers.map((c) => ({
-          month: monthOf(c.created_at),
-          cells: [
-            id(c.id), s(c.name), s(c.apellido), s(c.phone), date(c.wedding_date), s(c.source), s(c.notes),
-            (pointsByCustomer.get(id(c.id)) ?? []).reduce((a, p) => a + n(p.points), 0),
-            (contractsByCustomer.get(id(c.id)) ?? []).map((ct) => s(ct.folio)).join(', '),
-            datetime(c.created_at),
-          ],
-        })),
-      ),
       {
-        name: 'Puntos',
-        columns: ['Movimiento ID', 'Fecha', 'Clienta ID', 'Clienta', 'Puntos', 'Tipo', 'Motivo', 'Contrato', 'Pago ID', 'Registró'],
-        rows: t('customer_points').filter(mine).map((p) => [
-          id(p.id), datetime(p.created_at), id(p.customer_id), customerName(p.customer_id), n(p.points),
-          POINTS_KIND[s(p.kind)] ?? s(p.kind), s(p.reason), s(contracts.get(id(p.contract_id))?.folio), id(p.payment_id),
-          users.get(id(p.created_by)) ?? '',
-        ]),
+        name: 'Todo',
+        columns: ['Clienta ID', 'Nombre', 'Apellido', 'Teléfono', 'Fecha de boda', 'Contratos', 'Total', 'Pagado', 'Saldo',
+          'Puntos', 'Alta', 'Ficha', 'Carpeta de documentos'],
+        rows: storeCustomers.map((c) => {
+          const own = contractsByCustomer.get(id(c.id)) ?? []
+          const total = own.filter((k) => k.status !== 'void').reduce((a, k) => a + n(k.total_cents), 0)
+          const paid = own.reduce((a, k) => a + livePaid(id(k.id)), 0)
+          const main = own.find((k) => k.status !== 'void' && k.status !== 'draft')
+          return [
+            id(c.id), s(c.name), s(c.apellido), s(c.phone), date(c.wedding_date), own.map((k) => s(k.folio)).join(', '),
+            money(total), money(paid), money(total - paid),
+            (pointsByCustomer.get(id(c.id)) ?? []).reduce((a, p) => a + n(p.points), 0), datetime(c.created_at),
+            { text: 'Abrir', sheet: sheetOf(c) },
+            main ? { text: 'Abrir carpeta', href: contractFolder({ id: n(main.id), folio: s(main.folio), customer_name: customerName(c.id) }) } : null,
+          ]
+        }),
       },
-      {
-        name: 'Citas',
-        columns: ['Sesión ID', 'Abierta', 'Cerrada', 'Etapa', 'Resultado', 'Motivo', 'Nota', 'Clienta ID', 'Clienta', 'Contrato', 'Abrió'],
-        rows: t('kiosk_sessions').filter(mine).map((k) => [
-          id(k.id), datetime(k.opened_at), datetime(k.closed_at), s(k.stage), OUTCOME[s(k.outcome)] ?? s(k.outcome), s(k.reason), s(k.note),
-          id(k.customer_id), customerName(k.customer_id), s(contracts.get(id(k.contract_id))?.folio), users.get(id(k.opened_by)) ?? '',
-        ]),
-      },
+      ...fichas,
     ])
 
     // Ventas: un renglón por contrato, por mes de firma.
@@ -355,9 +410,12 @@ MTY/ y CDMX/  — una carpeta por sucursal, con lo mismo adentro:
 
   Inventario.xlsx   Todos los vestidos y accesorios (también vendidos y
                     retirados). Hoja «Fotos»: qué foto es de qué artículo.
-  Clientes.xlsx     Hoja «Todo» con todas las clientas y una hoja por mes de
-                    alta (2025-03, 2025-02…). También «Puntos» (cada movimiento
-                    con su motivo) y «Citas» (cada visita al kiosco).
+  Clientes.xlsx     Hoja «Todo» con todas las clientas; en cada renglón,
+                    «Abrir» lleva a la hoja de esa clienta («17 Ana Pérez»), con
+                    todo lo suyo: datos, cada contrato con lo que se llevó, su
+                    plan de pagos, sus pagos, ajustes de valor, comentarios,
+                    documentos (con enlace a la foto), puntos y citas.
+                    «Abrir carpeta» abre su carpeta de fotos.
   Ventas.xlsx       Un renglón por contrato: total, pagado, saldo, plan,
                     comentarios. «Todo» + una hoja por mes de firma. También
                     «Renglones» (vestido y accesorios), «Plan de pagos»,

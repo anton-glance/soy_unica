@@ -831,3 +831,7 @@ a.btn-main, a.btn-quiet { text-decoration: none; }
   .sched th, .sched td { padding-left: var(--space-2); padding-right: var(--space-2); }
 }
 .muted a, .note a { color: var(--ink-soft); text-decoration: underline; }
+/* Al entrar a un campo, cualquier texto de guía desaparece. */
+input:focus::placeholder, textarea:focus::placeholder { color: transparent; }
+.shot--invalid { border-color: var(--clay); border-style: solid; background: var(--clay-soft); }
+.panel-actions--stack { flex-direction: column; align-items: center; }

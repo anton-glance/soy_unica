@@ -20,6 +20,7 @@ import points from './routes/points'
 import exportAll from './routes/export'
 import gdrive from './routes/gdrive'
 import { runPhotoBatch } from './lib/gdrive'
+import { cleanupResiduals } from './lib/cleanup'
 import { reapAbandoned } from './lib/reaper'
 
 const app = new Hono<AppEnv>()
@@ -64,7 +65,8 @@ app.all('*', async (c) => {
  *   · En punto de cada hora, el barrido de sesiones abandonadas. Una sesión
  *     abandonada no la cierra nadie: la cierra el tiempo. También corre al
  *     abrir una sesión nueva, que es cuando de verdad importa.
- *   · Cada vez, una tanda de fotos al respaldo de Google Drive, si está
+ *   · Cada vez, la limpieza de residuos (archivos sin foto o sueltos) y una
+ *     tanda de fotos al respaldo de Google Drive, si está
  *     conectado. Son tandas chicas porque el plan gratuito da ~10 ms de CPU y
  *     50 peticiones por invocación: ~12 fotos cada 10 minutos, unas 1 700 al
  *     día, sin que ningún dispositivo tenga que estar prendido.
@@ -76,6 +78,8 @@ async function scheduled(event: ScheduledController, env: Env): Promise<void> {
       if (reaped.length > 0) console.log(`barrido ${store}: ${reaped.length} sesiones abandonadas`)
     }
   }
+  const cleaned = await cleanupResiduals(env)
+  if (cleaned.missing + cleaned.loose > 0) console.log(`limpieza: ${cleaned.missing} sin foto, ${cleaned.loose} sueltos`)
   const backup = await runPhotoBatch(env)
   if (backup.uploaded > 0 || backup.error) console.log(`respaldo: ${backup.uploaded} fotos subidas, ${backup.pending} pendientes${backup.error ? ` · ${backup.error}` : ''}`)
 }

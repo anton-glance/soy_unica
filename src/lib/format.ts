@@ -8,12 +8,12 @@
  * es como los lleva la tienda. Los centavos sólo aparecen si de verdad existen,
  * para no esconder dinero.
  */
-const MXN = new Intl.NumberFormat('es-MX', {
-  style: 'currency', currency: 'MXN', minimumFractionDigits: 0, maximumFractionDigits: 2,
-})
+const MXN = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 0, maximumFractionDigits: 0 })
+const MXN_CENTS = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
+/** $1,500 si es cifra redonda; $1,500.50 si trae centavos (nunca $1,500.5). */
 export function money(cents: number): string {
-  return MXN.format(cents / 100)
+  return Math.round(cents) % 100 === 0 ? MXN.format(cents / 100) : MXN_CENTS.format(cents / 100)
 }
 
 export function dateMX(date: string | null | undefined): string {

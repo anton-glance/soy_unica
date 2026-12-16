@@ -9,7 +9,7 @@ import { bytes } from '../lib/format'
  * la sube. Es la única forma de que una foto entre al sistema.
  */
 export function PhotoCapture({
-  kind, contractId, label, onUploaded, hideIdleLabel,
+  kind, contractId, label, onUploaded, hideIdleLabel, invalid,
 }: {
   kind: PhotoKind
   contractId?: number
@@ -18,6 +18,8 @@ export function PhotoCapture({
   /** La tarjeta que lo envuelve ya dice «Pendiente»: repetirlo aquí abajo,
    * dentro del botón, era el mismo dato dos veces en la misma tarjeta. */
   hideIdleLabel?: boolean
+  /** Se intentó guardar sin foto: el recuadro se marca en rojo. */
+  invalid?: boolean
 }) {
   const id = useId()
   const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
@@ -50,7 +52,7 @@ export function PhotoCapture({
 
   return (
     <>
-      <div className="shot">
+      <div className={`shot${invalid ? ' shot--invalid' : ''}`}>
         <label htmlFor={id} className="btn-quiet" style={{ cursor: 'pointer' }}>
           {state === 'busy' && <span className="spinner" aria-hidden="true" />}
           {state === 'busy' ? 'Subiendo…' : label}

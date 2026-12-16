@@ -2,6 +2,7 @@ import { all, one, run, stmt } from './db'
 import type { Env } from './env'
 import { fromBase64Url, toBase64Url } from './crypto'
 import { DRIVE_ROOT, exportFileSql, filePath, type ExportFile } from '../../shared/exportPaths'
+import { UNLINKED } from './files'
 
 /**
  * Google Drive, sin librerías: OAuth con «refresh token» guardado en la base y
@@ -240,7 +241,7 @@ async function createFile(budget: Budget, token: string, parent: string, name: s
 export interface PhotoRun { uploaded: number; pending: number; error: string | null }
 
 async function pendingPhotos(env: Env): Promise<number> {
-  return (await one<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM files WHERE archived_at IS NULL`))?.n ?? 0
+  return (await one<{ n: number }>(env.DB, `SELECT COUNT(*) AS n FROM files f WHERE f.archived_at IS NULL AND NOT (${UNLINKED})`))?.n ?? 0
 }
 
 /**
@@ -249,50 +250,62 @@ async function pendingPhotos(env: Env): Promise<number> {
  * subida se sella en `files.archived_at`, que es también lo que la retención
  * pide antes de poder borrar una foto vieja.
  */
-export async function runPhotoBatch(env: Env, maxPhotos = 12): Promise<PhotoRun> {
+export async function runPhotoBatch(env: Env, maxPhotos = 30): Promise<PhotoRun> {
   if (!driveConfigured(env)) return { uploaded: 0, pending: 0, error: null }
   const auth = await one<{ refresh_token_enc: string | null }>(env.DB, `SELECT refresh_token_enc FROM gdrive_auth WHERE id = 1`)
   if (!auth?.refresh_token_enc) return { uploaded: 0, pending: await pendingPhotos(env), error: null }
 
   const budget = new Budget()
   let uploaded = 0
+  const stamp = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
   try {
     const token = await accessToken(env, budget)
     const rows = await all<ExportFile & { r2_key: string }>(env.DB,
-      exportFileSql('f.archived_at IS NULL', 'ORDER BY f.created_at LIMIT ?').replace('SELECT f.id,', 'SELECT f.r2_key, f.id,'), maxPhotos)
+      exportFileSql(`f.archived_at IS NULL AND NOT (${UNLINKED})`, 'ORDER BY f.created_at LIMIT ?').replace('SELECT f.id,', 'SELECT f.r2_key, f.id,'), maxPhotos)
+
+    // 1. Carpetas, de una en una (dos subidas no deben crear la misma carpeta
+    //    dos veces), y los bytes de cada foto. Una carpeta nueva cuesta hasta
+    //    ~6 peticiones: se para cuando ya no alcanzaría para subir lo juntado.
+    const tasks: { row: ExportFile; folder: string; name: string; parent: string; bytes: ArrayBuffer }[] = []
     for (const row of rows) {
-      // Una carpeta nueva cuesta hasta ~6 peticiones; si no alcanza, a la próxima.
-      if (budget.left < 8) break
-      const [folder, name] = splitPath(filePath(row))
+      if (budget.left - tasks.length < 8) break
       const object = await env.R2.get(row.r2_key)
-      const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
       if (!object) {
-        // Ya no existe en R2 (la borró la retención antes de este respaldo): se
-        // marca para no intentarlo para siempre.
-        await run(env.DB, `UPDATE files SET archived_at = ?, archive_ref = 'missing' WHERE id = ?`, now, row.id)
+        // Ya no existe en R2: se marca y la limpieza de residuos lo quita.
+        await run(env.DB, `UPDATE files SET archived_at = ?, archive_ref = 'missing' WHERE id = ?`, stamp(), row.id)
         continue
       }
-      const bytes = await object.arrayBuffer()
-      let parent = await ensureFolder(env, budget, token, folder)
-      let driveId: string
-      try {
-        driveId = await createFile(budget, token, parent, name, row.mime, bytes)
-      } catch (err) {
-        if (!(err instanceof DriveError) || err.status !== 404) throw err
-        await forgetFolder(env, folder)
-        parent = await ensureFolder(env, budget, token, folder)
-        driveId = await createFile(budget, token, parent, name, row.mime, bytes)
-      }
-      await run(env.DB, `UPDATE files SET archived_at = ?, archive_ref = ? WHERE id = ?`, now, driveId, row.id)
-      uploaded++
+      const [folder, name] = splitPath(filePath(row))
+      const parent = await ensureFolder(env, budget, token, folder)
+      tasks.push({ row, folder, name, parent, bytes: await object.arrayBuffer() })
     }
-    await run(env.DB, `UPDATE gdrive_auth SET last_photo_at = ?, last_error = NULL, last_error_at = NULL WHERE id = 1 AND ? > 0`,
-      new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), uploaded)
+
+    // 2. Las subidas, seis a la vez (el máximo de conexiones simultáneas de un
+    //    Worker): antes iban de una en una y el primer respaldo tardaba mucho.
+    let next = 0
+    const worker = async () => {
+      for (;;) {
+        const task = tasks[next++]
+        if (!task) return
+        try {
+          const driveId = await createFile(budget, token, task.parent, task.name, task.row.mime, task.bytes)
+          await run(env.DB, `UPDATE files SET archived_at = ?, archive_ref = ? WHERE id = ?`, stamp(), driveId, task.row.id)
+          uploaded++
+        } catch (err) {
+          // Alguien borró la carpeta en Drive: se olvida y la próxima tanda la vuelve a crear.
+          if (err instanceof DriveError && err.status === 404) { await forgetFolder(env, task.folder); continue }
+          throw err
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(6, tasks.length) }, worker))
+
+    await run(env.DB, `UPDATE gdrive_auth SET last_photo_at = ?, last_error = NULL, last_error_at = NULL WHERE id = 1 AND ? > 0`, stamp(), uploaded)
     return { uploaded, pending: await pendingPhotos(env), error: null }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Falló el respaldo.'
     if (!(err instanceof DriveError && message.includes('presupuesto'))) {
-      await run(env.DB, `UPDATE gdrive_auth SET last_error = ?, last_error_at = ? WHERE id = 1`, message, new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'))
+      await run(env.DB, `UPDATE gdrive_auth SET last_error = ?, last_error_at = ? WHERE id = 1`, message, stamp())
     }
     return { uploaded, pending: await pendingPhotos(env), error: message }
   }

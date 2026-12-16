@@ -112,8 +112,39 @@ describe('el armado del respaldo', () => {
     expect(Object.keys(sheets)).toEqual(expect.arrayContaining(['Todo', 'Renglones', 'Plan de pagos', 'Ajustes de valor']))
     expect(sheets.Todo?.[0]?.slice(0, 3)).toEqual(['Contrato ID', 'Folio', 'Estado'])
     expect(sheets.Todo?.some((row) => row?.[1] === folio)).toBe(true)
+    // Clientes: «Todo» y una hoja por clienta, con su contrato adentro.
+    const clientes = built.files.find((f) => f.path === 'MTY/Clientes.xlsx')
+    writeFileSync(join(dir, 'clientes.xlsx'), clientes?.bytes as Uint8Array)
+    const book = readWorkbook(join(dir, 'clientes.xlsx')) as Record<string, unknown[][]>
+    const names = Object.keys(book)
+    expect(names[0]).toBe('Todo')
+    const ficha = names.find((n) => n.endsWith('Exporta Todo')) as string
+    expect(ficha).toBeDefined()
+    expect((book[ficha] ?? []).some((row) => row?.[0] === `Contrato ${folio}`)).toBe(true)
+
     // Además de «Todo» hay al menos una hoja por mes (AAAA-MM).
     expect(Object.keys(sheets).some((n) => /^\d{4}-\d{2}$/.test(n))).toBe(true)
+  })
+})
+
+describe('residuos', () => {
+  it('una foto quitada de un artículo se borra, y lo suelto no sale en la exportación', async () => {
+    const { items } = await owner.get<{ items: { id: number }[] }>('/api/items')
+    const item = items[0] as { id: number }
+    const { photos } = await owner.get<{ photos: { id: string }[] }>(`/api/items/${item.id}`)
+    const keep = photos.map((p) => p.id)
+    const extra = await owner.upload('item_photo')
+    await owner.put(`/api/items/${item.id}/photos`, { photos: [...keep, extra].map((file_id, i) => ({ file_id, is_primary: i === 0 })) })
+    expect((await owner.raw(`/api/files/${extra}`)).status).toBe(200)
+
+    // Se quita: el archivo deja de existir.
+    await owner.put(`/api/items/${item.id}/photos`, { photos: keep.map((file_id, i) => ({ file_id, is_primary: i === 0 })) })
+    expect((await owner.raw(`/api/files/${extra}`)).status).toBe(404)
+
+    // Una foto tomada y nunca amarrada no sale en la lista de la exportación.
+    const loose = await owner.upload('receipt')
+    const { files } = await owner.get<{ files: { id: string }[] }>('/api/export/files?limit=1000')
+    expect(files.some((f) => f.id === loose)).toBe(false)
   })
 })
 

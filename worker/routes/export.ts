@@ -1,10 +1,12 @@
 import { Hono } from 'hono'
 import type { AppEnv } from '../lib/env'
-import { all, one } from '../lib/db'
+import { all, one, run } from '../lib/db'
 import { badRequest, notFound } from '../lib/errors'
 import { requireOwner } from '../lib/auth'
 import { get } from '../lib/storage'
 import { exportFileSql, type ExportFile } from '../../shared/exportPaths'
+import { UNLINKED } from '../lib/files'
+import { readJson } from '../lib/http'
 
 /**
  * «Descargar todo»: la base completa, de las dos sucursales, para que la dueña
@@ -80,9 +82,27 @@ app.get('/rows/:table', async (c) => {
 app.get('/files', async (c) => {
   const after = c.req.query('after') ?? ''
   const limit = Math.min(PAGE_MAX, Math.max(1, Number(c.req.query('limit') ?? 500) || 500))
-  const rows = await all<ExportFile>(c.env.DB, exportFileSql('f.id > ?', 'ORDER BY f.id LIMIT ?'), after, limit)
+  const rows = await all<ExportFile>(c.env.DB, exportFileSql(`f.id > ? AND NOT (${UNLINKED})`, 'ORDER BY f.id LIMIT ?'), after, limit)
   const last = rows[rows.length - 1]
   return c.json({ files: rows, next: rows.length === limit && last ? last.id : null })
+})
+
+/**
+ * Las fotos que la descarga no encontró en el almacenamiento: se marcan para
+ * que la limpieza de residuos quite sus renglones (y no vuelvan a salir como
+ * «fotos que faltan»).
+ */
+app.post('/missing', async (c) => {
+  const body = await readJson<{ ids?: string[] }>(c)
+  const ids = (body.ids ?? []).filter((id) => typeof id === 'string').slice(0, 500)
+  for (const id of ids) {
+    // Sólo si de verdad no está: nunca se marca una foto que sí existe.
+    const file = await one<{ r2_key: string }>(c.env.DB, `SELECT r2_key FROM files WHERE id = ?`, id)
+    if (file && !(await c.env.R2.head(file.r2_key))) {
+      await run(c.env.DB, `UPDATE files SET archived_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), archive_ref = 'missing' WHERE id = ?`, id)
+    }
+  }
+  return c.json({ ok: true })
 })
 
 /** Una foto, de cualquiera de las dos sucursales. */
