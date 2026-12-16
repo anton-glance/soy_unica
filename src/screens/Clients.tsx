@@ -13,6 +13,7 @@ import { Screen } from '../components/Screen'
 import { GownArt } from '../components/GownArt'
 import { SESSION_KEY, LOST_REASONS } from './SalesSession'
 import { STAGE_LABEL } from './Tiles'
+import { RowDelete } from '../components/RowDelete'
 import { ContractLog, ContractTotal, PointsPanel, type Adjustment, type TimelineEntry } from './ClientExtras'
 
 const LOST_LABEL: Record<string, string> = Object.fromEntries(LOST_REASONS.map((r) => [r.value, r.label]))
@@ -97,6 +98,9 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
   const [dir, setDir] = useState<'asc' | 'desc'>('desc')
   const [results, setResults] = useState<ClientRow[]>([])
   const [error, setError] = useState<string | null>(null)
+  const { me } = useSession()
+  const owner = me?.role === 'owner'
+  const [reload, setReload] = useState(0)
 
   useEffect(() => {
     // `stale` descarta la respuesta de una búsqueda vieja que llegue después de
@@ -109,7 +113,7 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
         .catch((err: Error) => { if (!stale) setError(err.message) })
     }, 200)
     return () => { stale = true; window.clearTimeout(timer) }
-  }, [q])
+  }, [q, reload])
 
   const counts = Object.fromEntries(STATUS_ORDER.map((st) => [st, results.filter((r) => clientStatus(r) === st).length])) as Record<ClientStatus, number>
 
@@ -166,6 +170,7 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
                     {label}{sort === key && <span className="ar"> {dir === 'asc' ? '↑' : '↓'}</span>}
                   </th>
                 ))}
+                {owner && <th aria-label="Eliminar" />}
               </tr>
             </thead>
             <tbody>
@@ -179,12 +184,13 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
                   <td><span className={`bdg ${STATUS_TONE[status]}`}>{STATUS_LABEL[status]}</span></td>
                   <td className="mono">{row.total_cents > 0 ? money(row.total_cents) : '—'}</td>
                   <td className="mono">{row.balance_cents > 0 ? money(row.balance_cents) : row.total_cents > 0 ? 'liquidado' : '—'}</td>
+                  {owner && <RowDelete path={`/clients/${row.customer_id}`} onDeleted={() => setReload((k) => k + 1)} />}
                 </tr>
                 )
               })}
               {sorted.length === 0 && (
                 <tr>
-                  <td colSpan={COLS.length} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>
+                  <td colSpan={COLS.length + (owner ? 1 : 0)} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>
                     Nada coincide con esa búsqueda.
                   </td>
                 </tr>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, del, get, patch, post, put } from '../lib/api'
 import { dateMX, money, parseMoney } from '../lib/format'
 import { useSession } from '../lib/session'
+import { RowDelete } from '../components/RowDelete'
 import { useNavigate } from '../lib/router'
 import { ActionButton } from '../components/ActionButton'
 import { Field } from '../components/Field'
@@ -206,6 +207,7 @@ export function Inventory() {
                   </th>
                 ))}
                 {isOwner && <th>Costo</th>}
+                {isOwner && <th aria-label="Eliminar" />}
               </tr>
             </thead>
             <tbody>
@@ -246,12 +248,13 @@ export function Inventory() {
                   {isOwner && (
                     <td className="mono">{item.cost_cents ? money(item.cost_cents) : ''}</td>
                   )}
+                  {isOwner && <RowDelete path={`/items/${item.id}`} onDeleted={load} />}
                 </tr>
                 )
               })}
               {items.length === 0 && (
                 <tr>
-                  <td colSpan={isOwner ? 11 : 10} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>
+                  <td colSpan={isOwner ? 12 : 10} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>
                     Nada coincide con esa búsqueda. Borra el filtro o agrega el artículo.
                   </td>
                 </tr>

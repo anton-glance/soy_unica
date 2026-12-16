@@ -7,6 +7,8 @@ import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
 import { Field } from '../components/Field'
 import { Screen } from '../components/Screen'
+import { RowDelete } from '../components/RowDelete'
+import { useSession } from '../lib/session'
 
 interface Expense {
   id: number; spent_at: string; category: string; amount_cents: number
@@ -22,6 +24,7 @@ export function Expenses() {
   const [week, setWeek] = useState<Week | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const { me } = useSession()
 
   const [fileId, setFileId] = useState<string | null>(null)
   const [amount, setAmount] = useState('')
@@ -134,7 +137,10 @@ export function Expenses() {
                         <> <a className="muted" href={`/api/files/${e.file_id}`} target="_blank" rel="noopener noreferrer">ver comprobante</a></>
                       )}
                     </span>
-                    <span className="mono">{money(e.amount_cents)}</span>
+                    <span className="row row--tight">
+                      <span className="mono">{money(e.amount_cents)}</span>
+                      {me?.role === 'owner' && <RowDelete inline path={`/expenses/${e.id}`} onDeleted={load} />}
+                    </span>
                   </div>
                 ))}
               </div>

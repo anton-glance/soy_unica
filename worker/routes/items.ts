@@ -88,7 +88,7 @@ export async function markReview(db: D1Database, id: number): Promise<string[]> 
 }
 
 export async function loadItem(db: D1Database, store: string, id: number): Promise<ItemRow> {
-  const item = await one<ItemRow>(db, `SELECT * FROM items WHERE id = ? AND store_id = ?`, id, store)
+  const item = await one<ItemRow>(db, `SELECT * FROM items WHERE id = ? AND store_id = ? AND deleted_at IS NULL`, id, store)
   if (!item) throw notFound('Ese artículo no está en el inventario de esta sucursal.')
   return item
 }
@@ -133,7 +133,7 @@ app.get('/', async (c) => {
   // y los chips de conteo los aplican también, sin el status de cada chip —
   // si no, «Accesorios» seguía contando vestidos reservados en su chip
   // «Reservado», porque el conteo ignoraba por completo el filtro de tipo.
-  const shared: string[] = ['store_id = ?']
+  const shared: string[] = ['store_id = ?', 'deleted_at IS NULL']
   const sharedArgs: (string | number)[] = [s.store]
   if (q) {
     // Búsqueda ancha: código, nombre, marca, corte.
@@ -223,7 +223,7 @@ app.get('/export', async (c) => {
   const s = c.get('session')
   const rows = await all<ItemRow>(
     c.env.DB,
-    `SELECT * FROM items WHERE store_id = ? ${s.role !== 'owner' ? "AND status <> 'sold'" : ''} ORDER BY code`,
+    `SELECT * FROM items WHERE store_id = ? AND deleted_at IS NULL ${s.role !== 'owner' ? "AND status <> 'sold'" : ''} ORDER BY code`,
     s.store,
   )
   const columns = [
@@ -251,7 +251,7 @@ app.get('/kiosk', async (c) => {
                SELECT file_id FROM item_photos WHERE item_id = i.id ORDER BY is_primary DESC, sort
              )) AS photo_ids
        FROM items i
-      WHERE i.store_id = ? AND i.status IN ('available','watching')
+      WHERE i.store_id = ? AND i.deleted_at IS NULL AND i.status IN ('available','watching')
       ORDER BY i.kind, i.code`,
     s.store,
   )
@@ -478,17 +478,24 @@ app.patch('/:id{[0-9]+}', async (c) => {
   return c.json({ ok: true })
 })
 
+/**
+ * Quitar un artículo del inventario. No se borra: deja de verse y de contar
+ * (`deleted_at`), con quién y cuándo. Su código se libera (se le agrega
+ * «[quitado …]») para poder volver a darlo de alta; el original queda en la
+ * bitácora. Un vestido en un contrato que sigue en curso no se puede quitar.
+ */
 app.delete('/:id{[0-9]+}', requireOwner, async (c) => {
   const s = c.get('session')
   const item = await loadItem(c.env.DB, s.store, Number(c.req.param('id')))
-  if (item.contract_id) throw conflict('Ese vestido está en un contrato. Retíralo del inventario en lugar de borrarlo.')
-  const photos = (await all<{ file_id: string }>(c.env.DB, `SELECT file_id FROM item_photos WHERE item_id = ?`, item.id)).map((r) => r.file_id)
+  if (item.contract_id && !['sold', 'retired'].includes(item.status)) {
+    throw conflict('Ese vestido está en un contrato en curso.')
+  }
+  const now = nowIso()
   await c.env.DB.batch([
-    stmt(c.env.DB, `DELETE FROM items WHERE id = ? AND store_id = ?`, item.id, s.store),
+    stmt(c.env.DB, `UPDATE items SET deleted_at = ?, deleted_by = ?, code = ?, held_by_session = NULL WHERE id = ? AND store_id = ?`,
+      now, s.userId, `${item.code} [quitado ${item.id}]`, item.id, s.store),
     auditStmt(c.env.DB, { session: s, entity: 'item', entityId: item.id, action: 'delete', before: item }),
   ])
-  // Sus fotos se van con él.
-  await deleteIfUnlinked(c.env.DB, c.env.R2, photos)
   return c.json({ ok: true })
 })
 

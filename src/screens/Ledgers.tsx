@@ -3,6 +3,7 @@ import { get } from '../lib/api'
 import { dateMX, money } from '../lib/format'
 import { useNavigate } from '../lib/router'
 import { Screen } from '../components/Screen'
+import { RowDelete } from '../components/RowDelete'
 import { PERIODS, rangeFor, todayLocal, type PeriodKey } from '../lib/period'
 
 /**
@@ -104,7 +105,7 @@ export function PaymentsLedger() {
           <table className="tbl">
             <thead>
               <tr>
-                <th>Fecha</th><th>Clienta</th><th>Folio</th><th>Monto</th><th>Forma</th><th>Nota</th><th>Estado</th>
+                <th>Fecha</th><th>Clienta</th><th>Folio</th><th>Monto</th><th>Forma</th><th>Nota</th><th>Estado</th><th aria-label="Eliminar" />
               </tr>
             </thead>
             <tbody>
@@ -117,10 +118,11 @@ export function PaymentsLedger() {
                   <td>{METHOD_ES[r.method] ?? r.method}</td>
                   <td>{r.receipt_folio ?? '—'}</td>
                   <td>{r.voided_at ? <span className="state late">Cancelado</span> : <span className="state">Vigente</span>}</td>
+                  <RowDelete path={`/payments/${r.id}`} onDeleted={load} />
                 </tr>
               ))}
               {rows.length === 0 && (
-                <tr><td colSpan={7} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>Ningún pago en este periodo.</td></tr>
+                <tr><td colSpan={8} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>Ningún pago en este periodo.</td></tr>
               )}
             </tbody>
           </table>
@@ -174,7 +176,7 @@ export function ExpensesLedger() {
         <div>
           <table className="tbl">
             <thead>
-              <tr><th>Fecha</th><th>Categoría</th><th>Monto</th><th>Proveedor</th><th>Nota</th></tr>
+              <tr><th>Fecha</th><th>Categoría</th><th>Monto</th><th>Proveedor</th><th>Nota</th><th aria-label="Eliminar" /></tr>
             </thead>
             <tbody>
               {rows.map((r) => (
@@ -184,10 +186,11 @@ export function ExpensesLedger() {
                   <td className="mono">{money(r.amount_cents)}</td>
                   <td>{r.vendor ?? '—'}</td>
                   <td>{r.note ?? '—'}</td>
+                  <RowDelete path={`/expenses/${r.id}`} onDeleted={load} />
                 </tr>
               ))}
               {rows.length === 0 && (
-                <tr><td colSpan={5} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>Ningún gasto en este periodo.</td></tr>
+                <tr><td colSpan={6} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>Ningún gasto en este periodo.</td></tr>
               )}
             </tbody>
           </table>

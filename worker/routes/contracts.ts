@@ -36,7 +36,7 @@ export interface ContractFull {
 }
 
 export async function loadContract(db: D1Database, store: string, folio: string): Promise<ContractFull> {
-  const contract = await one<ContractFull>(db, `SELECT * FROM contracts WHERE folio = ? AND store_id = ?`, folio, store)
+  const contract = await one<ContractFull>(db, `SELECT * FROM contracts WHERE folio = ? AND store_id = ? AND deleted_at IS NULL`, folio, store)
   if (!contract) throw notFound('No se encontró ese folio en esta sucursal.')
   return contract
 }
@@ -52,7 +52,7 @@ export async function contractDetail(db: D1Database, store: string, contract: Co
     db, `SELECT id, seq, due_type, due_date, amount_cents FROM installments WHERE contract_id = ? ORDER BY seq`, contract.id)
   const payments = await all<PaymentRow & { method: string; receipt_folio: string | null; collected_by: number; void_reason: string | null }>(
     db, `SELECT id, paid_at, amount_cents, installment_id, voided_at, method, receipt_folio, collected_by, void_reason
-         FROM payments WHERE contract_id = ? ORDER BY paid_at, id`, contract.id)
+         FROM payments WHERE contract_id = ? AND deleted_at IS NULL ORDER BY paid_at, id`, contract.id)
   // El comprobante de un pago se guarda como un archivo más, atado al
   // contrato (kind = 'receipt'); `payment_id` es cómo la ficha lo empareja
   // con el abono al que pertenece, para el renglón «nota · fecha» de su

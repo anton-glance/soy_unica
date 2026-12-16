@@ -108,7 +108,9 @@ export interface BuildResult {
 }
 
 export async function buildExport(tables: Tables, fileRows: ExportFile[], generatedAt: Date, onStep?: (label: string) => void): Promise<BuildResult> {
-  const t = (name: string) => tables[name] ?? []
+  // Lo quitado por la dueña (`deleted_at`) no sale en los Excel ni cuenta en
+  // sus totales; sí queda, marcado, en «Datos originales».
+  const t = (name: string) => (tables[name] ?? []).filter((r) => !r.deleted_at)
   const users = new Map(t('users').map((u) => [id(u.id), s(u.name)]))
   const customers = new Map(t('customers').map((c) => [id(c.id), c]))
   const contracts = new Map(t('contracts').map((c) => [id(c.id), c]))
@@ -306,14 +308,14 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
       {
         name: 'Comentarios',
         columns: ['Comentario ID', 'Fecha', 'Contrato ID', 'Folio', 'Comentario', 'Escribió'],
-        rows: t('contract_comments').filter(mine).map((x) => [
+        rows: t('contract_comments').filter((x) => mine(x) && contracts.has(id(x.contract_id))).map((x) => [
           id(x.id), datetime(x.created_at), id(x.contract_id), s(contracts.get(id(x.contract_id))?.folio), s(x.body), users.get(id(x.created_by)) ?? '',
         ]),
       },
       {
         name: 'Ajustes de valor',
         columns: ['Ajuste ID', 'Fecha', 'Contrato ID', 'Folio', 'Ajuste', 'Total antes', 'Total después', 'Motivo', 'Registró'],
-        rows: t('contract_adjustments').filter(mine).map((a) => [
+        rows: t('contract_adjustments').filter((x) => mine(x) && contracts.has(id(x.contract_id))).map((a) => [
           id(a.id), datetime(a.created_at), id(a.contract_id), s(contracts.get(id(a.contract_id))?.folio), money(a.delta_cents),
           money(a.total_before_cents), money(a.total_after_cents), s(a.reason), users.get(id(a.created_by)) ?? '',
         ]),

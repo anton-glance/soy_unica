@@ -1,7 +1,9 @@
 import { Hono } from 'hono'
 import type { AppEnv } from '../lib/env'
-import { all, digitsOnly, one } from '../lib/db'
+import { all, digitsOnly, one, stmt } from '../lib/db'
 import { notFound } from '../lib/errors'
+import { requireOwner } from '../lib/auth'
+import { auditStmt } from '../lib/audit'
 import { csvResponse, toCsv } from '../lib/csv'
 import { contractDetail, type ContractFull } from './contracts'
 
@@ -52,8 +54,8 @@ app.get('/', async (c) => {
             IFNULL((SELECT SUM(p.amount_cents) FROM payments p WHERE p.contract_id = c.id AND p.voided_at IS NULL), 0) AS paid_cents
        FROM customers cu
        LEFT JOIN kiosk_sessions k ON k.customer_id = cu.id
-       LEFT JOIN contracts c ON c.customer_id = cu.id AND c.status <> 'void'
-      WHERE cu.store_id = ? ${where}
+       LEFT JOIN contracts c ON c.customer_id = cu.id AND c.status <> 'void' AND c.deleted_at IS NULL
+      WHERE cu.store_id = ? AND cu.deleted_at IS NULL ${where}
       ORDER BY cu.created_at DESC
       LIMIT ${filtering ? 60 : 300}`,
     s.store, ...args,
@@ -74,8 +76,8 @@ app.get('/export', async (c) => {
             IFNULL((SELECT SUM(p.amount_cents) FROM payments p WHERE p.contract_id = c.id AND p.voided_at IS NULL), 0) AS paid_cents
        FROM customers cu
        LEFT JOIN kiosk_sessions k ON k.customer_id = cu.id
-       LEFT JOIN contracts c ON c.customer_id = cu.id AND c.status <> 'void'
-      WHERE cu.store_id = ?
+       LEFT JOIN contracts c ON c.customer_id = cu.id AND c.status <> 'void' AND c.deleted_at IS NULL
+      WHERE cu.store_id = ? AND cu.deleted_at IS NULL
       ORDER BY cu.created_at DESC`,
     s.store,
   )
@@ -96,7 +98,7 @@ app.get('/:id{[0-9]+}', async (c) => {
   const s = c.get('session')
   const id = Number(c.req.param('id'))
   const customer = await one<{ id: number; name: string; apellido: string; phone: string; wedding_date: string | null; created_at: string }>(
-    c.env.DB, `SELECT id, name, apellido, phone, wedding_date, created_at FROM customers WHERE id = ? AND store_id = ?`, id, s.store,
+    c.env.DB, `SELECT id, name, apellido, phone, wedding_date, created_at FROM customers WHERE id = ? AND store_id = ? AND deleted_at IS NULL`, id, s.store,
   )
   if (!customer) throw notFound('No se encontró esa clienta en esta sucursal.')
 
@@ -122,6 +124,31 @@ app.get('/:id{[0-9]+}', async (c) => {
   const contract = contractRow && contractRow.status !== 'void' ? await contractDetail(c.env.DB, s.store, contractRow) : null
 
   return c.json({ customer, session, favorite_items: favoriteItems, contract })
+})
+
+/**
+ * Quitar a una clienta. No se borra nada: ella, sus contratos y sus pagos dejan
+ * de verse y de contar (los pagos además quedan cancelados, que es lo que ya
+ * excluye todo cálculo de dinero). Un vestido apartado por uno de esos
+ * contratos vuelve a estar disponible.
+ */
+app.delete('/:id{[0-9]+}', requireOwner, async (c) => {
+  const s = c.get('session')
+  const customer = await one<{ id: number; name: string; apellido: string }>(c.env.DB,
+    `SELECT id, name, apellido FROM customers WHERE id = ? AND store_id = ? AND deleted_at IS NULL`, Number(c.req.param('id')), s.store)
+  if (!customer) throw notFound('No se encontró esa clienta en esta sucursal.')
+  const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const contracts = `SELECT id FROM contracts WHERE customer_id = ${Number(customer.id)}`
+  await c.env.DB.batch([
+    stmt(c.env.DB, `UPDATE payments SET voided_at = ?, voided_by = ?, void_reason = 'Clienta quitada' WHERE contract_id IN (${contracts}) AND voided_at IS NULL`, now, s.userId),
+    stmt(c.env.DB, `UPDATE payments SET deleted_at = ?, deleted_by = ? WHERE contract_id IN (${contracts}) AND deleted_at IS NULL`, now, s.userId),
+    stmt(c.env.DB, `UPDATE items SET status = 'available', contract_id = NULL, updated_at = ?
+                     WHERE contract_id IN (${contracts}) AND status IN ('reserved','tailoring','tailored','ready')`, now),
+    stmt(c.env.DB, `UPDATE contracts SET deleted_at = ?, deleted_by = ? WHERE customer_id = ? AND deleted_at IS NULL`, now, s.userId, customer.id),
+    stmt(c.env.DB, `UPDATE customers SET deleted_at = ?, deleted_by = ? WHERE id = ?`, now, s.userId, customer.id),
+    auditStmt(c.env.DB, { session: s, entity: 'customer', entityId: customer.id, action: 'delete', before: customer }),
+  ])
+  return c.json({ ok: true })
 })
 
 export default app

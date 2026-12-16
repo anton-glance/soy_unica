@@ -73,7 +73,7 @@ export async function contractTimeline(
   }
 
   for (const p of await all<{ amount_cents: number; method: string; receipt_folio: string | null; collected_by: number; created_at: string; paid_at: string | null; voided_at: string | null; voided_by: number | null; void_reason: string | null }>(db,
-    `SELECT amount_cents, method, receipt_folio, collected_by, created_at, paid_at, voided_at, voided_by, void_reason FROM payments WHERE contract_id = ? ORDER BY created_at, id`, contract.id)) {
+    `SELECT amount_cents, method, receipt_folio, collected_by, created_at, paid_at, voided_at, voided_by, void_reason FROM payments WHERE contract_id = ? AND deleted_at IS NULL ORDER BY created_at, id`, contract.id)) {
     const dated = p.paid_at && p.paid_at !== p.created_at.slice(0, 10) ? ` (fecha del pago ${p.paid_at})` : ''
     out.push({
       at: p.created_at, kind: 'payment', by: who(p.collected_by),

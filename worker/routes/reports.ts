@@ -88,6 +88,7 @@ app.get('/period', requireOwner, async (c) => {
        LEFT JOIN customers cu ON cu.id = k.customer_id
        LEFT JOIN contracts co ON co.id = k.contract_id
       WHERE k.store_id = ? AND substr(k.opened_at, 1, 10) BETWEEN ? AND ?
+        AND cu.deleted_at IS NULL AND co.deleted_at IS NULL
       ORDER BY k.opened_at, k.id`,
     s.store, from, to,
   )
@@ -196,7 +197,7 @@ app.get('/period', requireOwner, async (c) => {
     s.store, from, to,
   )
   const spent = await one<{ n: number }>(
-    c.env.DB, `SELECT COALESCE(SUM(amount_cents), 0) AS n FROM expenses WHERE store_id = ? AND spent_at BETWEEN ? AND ?`,
+    c.env.DB, `SELECT COALESCE(SUM(amount_cents), 0) AS n FROM expenses WHERE store_id = ? AND deleted_at IS NULL AND spent_at BETWEEN ? AND ?`,
     s.store, from, to,
   )
 
@@ -255,7 +256,7 @@ app.get('/period', requireOwner, async (c) => {
     c.env.DB,
     `SELECT co.id, co.seller_id, u.name AS seller_name, co.total_cents, co.list_total_cents, co.signed_at
        FROM contracts co JOIN users u ON u.id = co.seller_id
-      WHERE co.store_id = ? AND co.status IN ('active','paid','delivered')`,
+      WHERE co.store_id = ? AND co.deleted_at IS NULL AND co.status IN ('active','paid','delivered')`,
     s.store,
   )
   const commissionContractIds = commissionContracts.map((row) => row.id)

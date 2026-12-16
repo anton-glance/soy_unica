@@ -835,3 +835,14 @@ a.btn-main, a.btn-quiet { text-decoration: none; }
 input:focus::placeholder, textarea:focus::placeholder { color: transparent; }
 .shot--invalid { border-color: var(--clay); border-style: solid; background: var(--clay-soft); }
 .panel-actions--stack { flex-direction: column; align-items: center; }
+
+/* El bote de basura al final de un renglón (sólo la dueña). */
+.tbl td.row-delete { width: 1%; padding-left: var(--space-3); padding-right: var(--space-5); text-align: right; white-space: nowrap; cursor: default; }
+.row-delete__btn { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: none; border: 0; color: var(--ink-faint); opacity: .55; transition: color .15s ease, background .15s ease, opacity .15s ease; }
+@media (hover: hover) {
+  .row-delete__btn:hover { color: var(--clay); background: var(--clay-soft); opacity: 1; }
+}
+.row-delete__btn:focus-visible { color: var(--clay); opacity: 1; }
+/* El diálogo se dibuja dentro de la celda: no hereda su alineación. */
+.row-delete .veil { text-align: left; white-space: normal; cursor: auto; }
+.row-delete .sheet-body p { text-align: center; }
