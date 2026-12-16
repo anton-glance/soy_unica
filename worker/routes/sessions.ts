@@ -3,7 +3,6 @@ import { readJson } from '../lib/http'
 import type { AppEnv } from '../lib/env'
 import { all, digitsOnly, one, run, stmt } from '../lib/db'
 import { auditStmt } from '../lib/audit'
-import { assertOwnPin } from '../lib/auth'
 import { badRequest, conflict, notFound } from '../lib/errors'
 import { issueFolio } from '../lib/folio'
 import { nowIso, isDate, todayISO, formatDateMX } from '../lib/dates'
@@ -157,17 +156,6 @@ app.get('/:id{[0-9]+}', async (c) => {
 })
 
 // ───────────────────────────────────────────── ver, probar, favoritos ──
-app.post('/:id{[0-9]+}/stage', async (c) => {
-  const s = c.get('session')
-  const row = await loadSession(c.env.DB, s.store, Number(c.req.param('id')))
-  assertOpen(row)
-  const body = await readJson<{ stage?: Stage }>(c)
-  const to = body.stage
-  if (to !== 'browsing' && to !== 'fitting') throw badRequest('Sólo se puede alternar entre ver y probar.')
-  await c.env.DB.batch(advance(c.env.DB, row, to))
-  return c.json({ stage: to })
-})
-
 /**
  * Abrir el detalle de un vestido o marcarlo como favorito lo pone en
  * `watching`, apartado por esta sesión. Si otra tableta ya lo tiene, no se le
@@ -232,16 +220,13 @@ app.post('/:id{[0-9]+}/favorites', async (c) => {
 
 /**
  * El momento en que la tableta pasa de manos. Es un hecho de la sesión, no de
- * la pantalla: aquí se comprueba el NIP en el servidor y queda escrito quién
+ * la pantalla: queda escrito que la vendedora
  * tomó la tableta y qué favoritos se fueron al probador.
  */
 app.post('/:id{[0-9]+}/handover', async (c) => {
   const s = c.get('session')
   const row = await loadSession(c.env.DB, s.store, Number(c.req.param('id')))
   assertOpen(row)
-  const body = await readJson<{ pin?: string }>(c)
-  await assertOwnPin(c.env.DB, s, String(body.pin ?? ''))
-
   const favorites = await all<{ code: string }>(
     c.env.DB,
     `SELECT i.code FROM session_favorites f JOIN items i ON i.id = f.item_id
@@ -727,11 +712,9 @@ app.post('/:id{[0-9]+}/close', async (c) => {
   const row = await loadSession(c.env.DB, s.store, Number(c.req.param('id')))
   assertOpen(row)
   const body = await readJson<{
-    outcome?: string; reason?: string; note?: string; sheets_disposed?: boolean; pin?: string
+    outcome?: string; reason?: string; note?: string; sheets_disposed?: boolean
     name?: string; apellido?: string; phone?: string
   }>(c)
-
-  await assertOwnPin(c.env.DB, s, String(body.pin ?? ''))
 
   const contract = row.contract_id
     ? await one<ContractRow>(c.env.DB, `SELECT * FROM contracts WHERE id = ?`, row.contract_id)
@@ -741,7 +724,7 @@ app.post('/:id{[0-9]+}/close', async (c) => {
   )
   const contractSigned = contract !== null && contract.status !== 'draft' && contract.status !== 'void'
 
-  // Cerrar pide sólo el NIP. El resultado y el motivo ya no se preguntan: una
+  // Cerrar no pide nada: el NIP sólo se marca en la entrada. El resultado y el motivo ya no se preguntan: una
   // sesión que llega aquí sin contrato firmado se cuenta como «no se vendió»,
   // sin motivo. Si el cliente (o un script) los manda, se respetan y validan.
   const outcome = body.outcome === undefined ? (contractSigned ? 'won' : 'lost') : body.outcome
@@ -752,7 +735,7 @@ app.post('/:id{[0-9]+}/close', async (c) => {
   // Si se imprimieron hojas y no se firmó contrato, hay que destruirlas.
   const needsDisposal = (printedSheet?.n ?? 0) > 0 && !contractSigned
   if (needsDisposal && body.sheets_disposed !== true) {
-    throw conflict('Confirma que destruiste las hojas de medidas firmadas de esta sesión.')
+    throw conflict('Confirma que destruiste las hojas de medidas firmadas de esta sesión.', 'sheets_not_disposed')
   }
 
   // Sólo desde el kiosco puede llegar hasta aquí sin cliente todavía: si trae

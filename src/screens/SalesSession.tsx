@@ -2,6 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { ApiError, UnauthorizedError, get, post } from '../lib/api'
 import { money } from '../lib/format'
 import { useSession } from '../lib/session'
+import { todayLocal } from '../lib/period'
 import { useNavigate } from '../lib/router'
 import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
@@ -10,7 +11,6 @@ import { GownArt } from '../components/GownArt'
 import { PhotoGallery } from '../components/PhotoGallery'
 import { Brandmark } from '../components/Brandmark'
 import { IconButton } from '../components/IconButton'
-import { PinPad } from '../components/PinPad'
 import { PrintOverlay } from '../components/PrintOverlay'
 import { Screen } from '../components/Screen'
 import { PrintMedidas } from './PrintMedidas'
@@ -118,18 +118,24 @@ export function SalesSession() {
   // componente regresa temprano en varias ramas (cargando, en el kiosco...).
   const closeRef = useRef<CloseControlHandle>(null)
 
-  const reload = useCallback(async (id: number) => {
+  /** `false` si la sesión ya estaba cerrada (por el barrido o por otra tableta). */
+  const reload = useCallback(async (id: number): Promise<boolean> => {
     const { data } = await get<SessionState>(`/sessions/${id}`)
     if (data.session.closed_at) {
       localStorage.removeItem(SESSION_KEY)
-      setSessionId(null)
-      setState(null)
-      return
+      return false
     }
     setState(data)
     // Avanzar de etapa siempre deja la pantalla nueva empezada desde arriba.
     window.scrollTo({ top: 0 })
+    return true
   }, [])
+
+  // A media cita: si la sesión se cerró desde otro lado, se dice y se ofrece
+  // empezar otra, en lugar de dejar la pantalla girando sin salida.
+  const refreshOrExplain = useCallback(async (id: number) => {
+    if (!(await reload(id))) setError('Esta sesión ya se cerró (por inactividad o desde otra tableta).')
+  }, [reload])
 
   useEffect(() => {
     let cancelled = false
@@ -138,8 +144,9 @@ export function SalesSession() {
         let id = sessionId
         if (id) {
           try {
-            await reload(id)
-            return
+            // Abierta: se sigue donde iba. Cerrada: se abre una nueva abajo.
+            if (await reload(id)) return
+            id = null
           } catch (err) {
             if (err instanceof UnauthorizedError) throw err
             // El id guardado ya no existe: se descarta y se abre una nueva.
@@ -151,7 +158,7 @@ export function SalesSession() {
         localStorage.setItem(SESSION_KEY, String(created.id))
         if (cancelled) return
         setSessionId(created.id)
-        await reload(created.id)
+        await refreshOrExplain(created.id)
       } catch (err) {
         if (cancelled) return
         if (err instanceof UnauthorizedError) {
@@ -183,7 +190,7 @@ export function SalesSession() {
     return <Screen title="Sesión de venta" center><span className="spinner" aria-hidden="true" /></Screen>
   }
 
-  const refresh = () => reload(sessionId)
+  const refresh = () => refreshOrExplain(sessionId)
   const stage = state.session.stage
   const onClosed = () => { localStorage.removeItem(SESSION_KEY); navigate('/') }
 
@@ -199,7 +206,7 @@ export function SalesSession() {
   // Cada paso usa la (X) de arriba para cerrar la sesión, igual que el resto
   // de la aplicación — antes sólo «Datos de la novia» lo hacía así y los demás
   // pasos traían un botón «Cerrar sesión» de texto pegado al pie, que era el
-  // único ocupante del pie de pantalla. El control es el mismo NIP + motivo
+  // único ocupante del pie de pantalla. El control es la misma confirmación
   // en todos los casos; sólo cambia de dónde se dispara, y ahora siempre se
   // dispara desde la (X).
   const closeControl = <CloseControl ref={closeRef} sessionId={sessionId} onClosed={onClosed} trigger={() => null} />
@@ -371,7 +378,7 @@ function Kiosk({ sessionId, onChange, onClosed }: {
     <Screen
       title={<Brandmark />}
       // Cerrar la sesión es la única forma de salir de aquí, sea por dónde se
-      // toque: la flecha y la (X) llevan al mismo NIP.
+      // toque: la flecha y la (X) llevan a la misma confirmación.
       onBack={() => closeRef.current?.open()}
       backLabel="Cerrar sesión"
       // Del kiosco, no del sistema: van en la barra, no en el pie, porque el
@@ -598,7 +605,7 @@ function phoneMaskCaret(digitCount: number): number {
 // ───────────────────────────────────────────────────── datos de novia ──
 function BrideForm({ sessionId, onDone }: { sessionId: number; onDone: () => Promise<void> }) {
   const form = useRef<HTMLFormElement>(null)
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayLocal()
 
   return (
     <form ref={form} className="panel" onSubmit={(e) => e.preventDefault()}>
@@ -653,7 +660,7 @@ function BrideForm({ sessionId, onDone }: { sessionId: number; onDone: () => Pro
           }}
         />
         <input type="hidden" name="phone" defaultValue="" />
-        <p className="err" style={{ color: 'var(--ink-faint)' }}>10 dígitos</p>
+        <p className="hint">10 dígitos</p>
       </div>
       <div className="field">
         <label htmlFor="bride-wedding">Fecha del evento</label>
@@ -672,7 +679,7 @@ function BrideForm({ sessionId, onDone }: { sessionId: number; onDone: () => Pro
           min={today}
           onChange={(e) => e.currentTarget.classList.toggle('mask-empty', !e.currentTarget.value)}
         />
-        <p className="err" style={{ color: 'var(--ink-faint)' }}>Déjala vacía sólo si de verdad no hay fecha</p>
+        <p className="hint">Déjala vacía sólo si de verdad no hay fecha</p>
       </div>
 
       <ActionButton
@@ -780,7 +787,7 @@ function SheetSigned({ sessionId, state, onDone }: { sessionId: number; state: S
         </ActionButton>
         <button type="button" className="btn-quiet" onClick={() => setPrinting(true)}>Volver a imprimir</button>
       </div>
-      {!has && <p className="err" style={{ color: 'var(--ink-faint)' }}>Primero toma la foto.</p>}
+      {!has && <p className="hint">Primero toma la foto.</p>}
     </div>
   )
 }
@@ -1009,7 +1016,7 @@ function SignContract({ sessionId, state, onDone }: { sessionId: number; state: 
           </ActionButton>
         </div>
       )}
-      {!has && <p className="err" style={{ color: 'var(--ink-faint)' }}>Falta la foto del contrato firmado.</p>}
+      {!has && <p className="hint">Falta la foto del contrato firmado.</p>}
     </div>
   )
 }
@@ -1029,65 +1036,53 @@ export interface CloseControlHandle { open: () => void }
 /**
  * El disparador es reemplazable: en la mayoría de los pasos es el botón
  * «Cerrar sesión» del pie, pero en «Datos de la novia» es la (X) de la barra,
- * como en el resto de la aplicación. Cerrar pide sólo el NIP de la vendedora:
- * ya no se pregunta cómo terminó. La única pregunta que puede salir es la
- * confirmación de destruir las hojas de medidas, y sólo si se imprimieron y
- * no hubo contrato — el servidor no deja cerrar sin ella.
+ * como en el resto de la aplicación. Cerrar ya no pide NIP —el NIP sólo se
+ * marca en la entrada—, sólo una confirmación para que un toque accidental no
+ * cierre la cita. La única pregunta extra es la de destruir las hojas de
+ * medidas, y sólo si se imprimieron y no hubo contrato: el servidor no deja
+ * cerrar sin ella.
  */
 export const CloseControl = forwardRef<CloseControlHandle, {
   sessionId: number
   onClosed: () => void
+  onCancel?: () => void
   trigger?: (open: () => void) => ReactNode
-}>(function CloseControl({ sessionId, onClosed, trigger }, ref) {
+}>(function CloseControl({ sessionId, onClosed, onCancel, trigger }, ref) {
   const { signOutToEntry } = useSession()
-  const [step, setStep] = useState<'closed' | 'pin' | 'sheets'>('closed')
-  const [pinBusy, setPinBusy] = useState(false)
-  const [pinError, setPinError] = useState<string | null>(null)
-  const [pin, setPin] = useState('')
+  const [step, setStep] = useState<'closed' | 'confirm' | 'sheets'>('closed')
   const [error, setError] = useState<string | null>(null)
 
-  function reset() { setStep('closed'); setPin(''); setError(null); setPinError(null) }
+  function reset() { setStep('closed'); setError(null); onCancel?.() }
 
-  useImperativeHandle(ref, () => ({ open: () => setStep('pin') }), [])
+  useImperativeHandle(ref, () => ({ open: () => setStep('confirm') }), [])
 
-  async function close(value: string, sheetsDisposed?: boolean) {
-    await post(`/sessions/${sessionId}/close`, { pin: value, sheets_disposed: sheetsDisposed || undefined })
+  async function close(sheetsDisposed?: boolean) {
+    setError(null)
+    try {
+      await post(`/sessions/${sessionId}/close`, { sheets_disposed: sheetsDisposed || undefined })
+    } catch (err) {
+      if (err instanceof UnauthorizedError) { void signOutToEntry('Tu sesión expiró. Vuelve a marcar tu NIP.'); return }
+      if (err instanceof ApiError && err.code === 'sheets_not_disposed') { setStep('sheets'); return }
+      setError(err instanceof ApiError ? err.message : 'No se pudo cerrar. Vuelve a intentar.')
+      throw err
+    }
     onClosed()
   }
 
   return (
     <>
-      {trigger ? trigger(() => setStep('pin')) : (
-        <button type="button" className="btn-quiet" onClick={() => setStep('pin')}>Cerrar sesión</button>
+      {trigger ? trigger(() => setStep('confirm')) : (
+        <button type="button" className="btn-quiet" onClick={() => setStep('confirm')}>Cerrar sesión</button>
       )}
 
-      {step === 'pin' && (
-        // El teclado es el mismo de siempre y queda en el centro exacto de la
-        // pantalla, como en la entrada: aquí no se dibuja uno aparte. El NIP
-        // se confirma contra el servidor y con él mismo se cierra la sesión.
-        <Dialog title="Cerrar la sesión" onCancel={reset} closeLabel="Cancelar, seguir en la sesión" full big>
-          <PinPad
-            hint="Se sueltan las marcas de «viendo ahora». Pide el NIP a la vendedora."
-            error={pinError}
-            busy={pinBusy}
-            onSubmit={async (value) => {
-              setPinError(null)
-              setPinBusy(true)
-              try {
-                await close(value)
-              } catch (err) {
-                if (err instanceof UnauthorizedError) { void signOutToEntry('Tu sesión expiró. Vuelve a marcar tu NIP.'); return }
-                if (err instanceof ApiError && err.status === 409 && err.message.includes('destruiste')) {
-                  setPin(value)
-                  setStep('sheets')
-                  return
-                }
-                setPinError(err instanceof ApiError ? err.message : 'No se pudo cerrar. Vuelve a intentar.')
-              } finally {
-                setPinBusy(false)
-              }
-            }}
-          />
+      {step === 'confirm' && (
+        <Dialog title="Cerrar la sesión" onCancel={reset} closeLabel="Cancelar, seguir en la sesión" narrow>
+          <p>Se sueltan las marcas de «viendo ahora». Si no hubo contrato firmado, la cita cuenta como no vendida.</p>
+          {error && <p className="err" role="alert">{error}</p>}
+          <div className="row row--top-gap">
+            <button type="button" className="btn-quiet" onClick={reset}>Seguir en la sesión</button>
+            <ActionButton onAction={() => close()}>Cerrar la sesión</ActionButton>
+          </div>
         </Dialog>
       )}
 
@@ -1095,19 +1090,8 @@ export const CloseControl = forwardRef<CloseControlHandle, {
         <Dialog title="Hojas de medidas" onCancel={reset} closeLabel="Cancelar" narrow>
           <p>Se imprimieron hojas de medidas y no hubo contrato. Destruye las hojas firmadas de esta sesión antes de cerrar.</p>
           {error && <p className="err" role="alert">{error}</p>}
-          <div className="row" style={{ marginTop: 'var(--space-9)' }}>
-            <ActionButton
-              onAction={async () => {
-                try {
-                  await close(pin, true)
-                } catch (err) {
-                  setError(err instanceof ApiError ? err.message : 'No se pudo cerrar. Vuelve a intentar.')
-                  throw err
-                }
-              }}
-            >
-              Ya las destruí, cerrar sesión
-            </ActionButton>
+          <div className="row row--top-gap">
+            <ActionButton onAction={() => close(true)}>Ya las destruí, cerrar sesión</ActionButton>
           </div>
         </Dialog>
       )}

@@ -44,6 +44,20 @@ function isExpiredSession(status: number, code: string | undefined): boolean {
   return status === 401 && code !== 'bad_pin'
 }
 
+/**
+ * Quién se entera cuando la cookie se vence. Lo registra `SessionProvider`
+ * para mandar a la persona a la entrada desde cualquier pantalla —antes sólo la
+ * venta lo hacía y en el resto se quedaba un «Algo falló» sin salida.
+ */
+let expiredListener: ((message: string) => void) | null = null
+export function onSessionExpired(listener: ((message: string) => void) | null): void { expiredListener = listener }
+
+function expired(path: string, message: string): UnauthorizedError {
+  // Las rutas de la propia entrada no cuentan: ahí un 401 es lo esperado.
+  if (!path.startsWith('/auth/')) expiredListener?.(message)
+  return new UnauthorizedError(message)
+}
+
 async function parse(res: Response): Promise<unknown> {
   const text = await res.text()
   if (!text) return null
@@ -93,7 +107,7 @@ export async function get<T>(path: string): Promise<Read<T>> {
     const body = await parse(res)
     if (!res.ok) {
       const err = body as { error?: string; code?: string }
-      if (isExpiredSession(res.status, err?.code)) throw new UnauthorizedError(err?.error ?? 'Tu sesión expiró.')
+      if (isExpiredSession(res.status, err?.code)) throw expired(path, err?.error ?? 'Tu sesión expiró.')
       throw new ApiError(err?.error ?? 'No se pudo consultar.', res.status, err?.code ?? 'error')
     }
     cacheWrite(path, body)
@@ -121,7 +135,7 @@ async function write<T>(path: string, method: string, body?: unknown): Promise<T
   const parsed = await parse(res)
   if (!res.ok) {
     const err = parsed as { error?: string; code?: string }
-    if (isExpiredSession(res.status, err?.code)) throw new UnauthorizedError(err?.error ?? 'Tu sesión expiró.')
+    if (isExpiredSession(res.status, err?.code)) throw expired(path, err?.error ?? 'Tu sesión expiró.')
     throw new ApiError(err?.error ?? 'No se pudo guardar.', res.status, err?.code ?? 'error')
   }
   return parsed as T

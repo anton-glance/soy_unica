@@ -16,6 +16,10 @@ import maintenance from './routes/maintenance'
 import search from './routes/search'
 import clients from './routes/clients'
 import reports from './routes/reports'
+import points from './routes/points'
+import exportAll from './routes/export'
+import gdrive from './routes/gdrive'
+import { runPhotoBatch } from './lib/gdrive'
 import { reapAbandoned } from './lib/reaper'
 
 const app = new Hono<AppEnv>()
@@ -42,6 +46,9 @@ app.route('/api/maintenance', maintenance)
 app.route('/api/search', search)
 app.route('/api/clients', clients)
 app.route('/api/reports', reports)
+app.route('/api/points', points)
+app.route('/api/export', exportAll)
+app.route('/api/gdrive', gdrive)
 
 app.all('/api/*', (c) => c.json({ error: 'Esa ruta no existe.', code: 'not_found' }, 404))
 
@@ -52,15 +59,25 @@ app.all('*', async (c) => {
 })
 
 /**
- * Una sesión abandonada no la cierra nadie: la cierra el tiempo. El barrido
- * corre solo cada hora y también al abrir una sesión nueva, que es cuando de
- * verdad importa —a la mañana siguiente, con los apartados de ayer colgados.
+ * El cron corre cada 10 minutos (wrangler.toml):
+ *
+ *   · En punto de cada hora, el barrido de sesiones abandonadas. Una sesión
+ *     abandonada no la cierra nadie: la cierra el tiempo. También corre al
+ *     abrir una sesión nueva, que es cuando de verdad importa.
+ *   · Cada vez, una tanda de fotos al respaldo de Google Drive, si está
+ *     conectado. Son tandas chicas porque el plan gratuito da ~10 ms de CPU y
+ *     50 peticiones por invocación: ~12 fotos cada 10 minutos, unas 1 700 al
+ *     día, sin que ningún dispositivo tenga que estar prendido.
  */
-async function scheduled(_event: ScheduledController, env: Env): Promise<void> {
-  for (const store of ['mty', 'cdmx']) {
-    const reaped = await reapAbandoned(env.DB, store)
-    if (reaped.length > 0) console.log(`barrido ${store}: ${reaped.length} sesiones abandonadas`)
+async function scheduled(event: ScheduledController, env: Env): Promise<void> {
+  if (new Date(event.scheduledTime).getUTCMinutes() < 10) {
+    for (const store of ['mty', 'cdmx']) {
+      const reaped = await reapAbandoned(env.DB, store)
+      if (reaped.length > 0) console.log(`barrido ${store}: ${reaped.length} sesiones abandonadas`)
+    }
   }
+  const backup = await runPhotoBatch(env)
+  if (backup.uploaded > 0 || backup.error) console.log(`respaldo: ${backup.uploaded} fotos subidas, ${backup.pending} pendientes${backup.error ? ` · ${backup.error}` : ''}`)
 }
 
 export default { fetch: app.fetch, scheduled }

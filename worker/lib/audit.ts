@@ -29,7 +29,3 @@ export function auditStmt(db: D1Database, entry: AuditEntry): D1PreparedStatemen
     entry.after === undefined ? null : JSON.stringify(entry.after),
   )
 }
-
-export async function audit(db: D1Database, entry: AuditEntry): Promise<void> {
-  await auditStmt(db, entry).run()
-}

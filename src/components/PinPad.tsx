@@ -1,9 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 
 /**
- * El teclado del NIP. Es el mismo en los tres lugares donde se pide: al entrar,
- * al cerrar la sesión de venta y al pasar la tableta de la novia a la
- * vendedora.
+ * El teclado del NIP. Sólo se pide en un lugar: la entrada, al elegir
+ * sucursal y rol.
  *
  * Queda centrado con la tecla 5 en el centro exacto de la pantalla. Los puntos
  * son uno por dígito tecleado y crecen de izquierda a derecha: no hay huecos

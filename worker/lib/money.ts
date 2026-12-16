@@ -18,15 +18,6 @@ export function centsToMXN(cents: number): string {
     : `${sign}$${grouped}.${String(centavos).padStart(2, '0')}`
 }
 
-/** Acepta "12,500", "12500.50", "$12 500" y devuelve centavos. */
-export function parseAmountToCents(input: string): number | null {
-  const cleaned = input.replace(/[^0-9.,-]/g, '').replace(/,/g, '')
-  if (cleaned === '' || cleaned === '-') return null
-  const value = Number(cleaned)
-  if (!Number.isFinite(value)) return null
-  return Math.round(value * 100)
-}
-
 /**
  * Reparte `total` según porcentajes enteros que suman 100. El sobrante de
  * redondeo cae en la última parcialidad para que el anticipo quede en la cifra

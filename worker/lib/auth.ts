@@ -1,7 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono'
 import { all, one } from './db'
-import { auditStmt } from './audit'
-import { badRequest, forbidden, locked, unauthorized } from './errors'
+import { forbidden, locked, unauthorized } from './errors'
 import { SESSION_TTL_SECONDS, signSession, verifyPin, verifySession } from './crypto'
 import type { AppEnv, Role, Session, StoreId } from './env'
 
@@ -92,12 +91,12 @@ export async function findUserByPin(db: D1Database, store: StoreId, role: Role, 
 }
 
 export async function recordAttempt(db: D1Database, store: StoreId, role: Role, ok: boolean, userId: number | null): Promise<void> {
-  await auditStmt(db, {
-    session: userId ? { userId, store } : null,
-    entity: 'auth',
-    entityId: role,
-    action: ok ? 'pin_ok' : 'pin_failed',
-  }).run()
+  // La sucursal va siempre, también en un intento fallido (sin usuario): el
+  // bloqueo cuenta los fallos por sucursal y rol. Antes un fallo se guardaba
+  // con `store_id` nulo y el bloqueo nunca veía ninguno.
+  await db.prepare(
+    `INSERT INTO audit_log (user_id, store_id, entity, entity_id, action) VALUES (?, ?, 'auth', ?, ?)`,
+  ).bind(userId, store, role, ok ? 'pin_ok' : 'pin_failed').run()
 }
 
 export function sessionCookie(token: string, secure: boolean): string {
@@ -134,6 +133,10 @@ export const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!token) throw unauthorized()
   const claims = await verifySession(token, c.env.JWT_SECRET)
   if (!claims) throw unauthorized('Tu sesión expiró. Vuelve a marcar tu NIP.')
+  // Una usuaria dada de baja pierde el acceso en ese momento, no doce horas
+  // después cuando vence su cookie.
+  const user = await one<{ active: number }>(c.env.DB, `SELECT active FROM users WHERE id = ?`, claims.sub)
+  if (!user || user.active !== 1) throw unauthorized('Tu usuario ya no está activo.')
   const session: Session = { userId: claims.sub, store: claims.store, role: claims.role, name: claims.name }
   c.set('session', session)
   await next()
@@ -179,18 +182,3 @@ export function assertNotLocked(state: LockoutState): void {
     throw locked(`Demasiados intentos. Espera ${state.retry_in_seconds} segundos y vuelve a marcar.`)
   }
 }
-
-/**
- * Confirma que quien sigue en la pantalla es la misma persona que la abrió:
- * su propio NIP, no el de cualquiera de su rol. Se usa para reautenticarse a
- * media tarea (pasar la tableta, elegir el vestido, cerrar la sesión) sin
- * pedir de nuevo la sucursal ni el rol.
- */
-export async function assertOwnPin(db: D1Database, s: Session, pin: string): Promise<void> {
-  if (!/^\d{4,6}$/.test(pin)) throw badRequest('Marca tu NIP para continuar.')
-  const user = await one<{ pin_hash: string; pin_salt: string }>(
-    db, `SELECT pin_hash, pin_salt FROM users WHERE id = ? AND active = 1`, s.userId)
-  if (!user || !(await verifyPin(pin, user.pin_hash, user.pin_salt))) throw unauthorized('NIP incorrecto.', 'bad_pin')
-}
-
-export { signSession }

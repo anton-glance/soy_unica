@@ -6,10 +6,10 @@ import { auditStmt } from '../lib/audit'
 import { badRequest, conflict, notFound } from '../lib/errors'
 import { requireOwner } from '../lib/auth'
 import { isDate, nowIso, todayISO } from '../lib/dates'
-import { balanceOf, buildLedger, type InstallmentRow, type PaymentRow } from '../lib/payments'
 import { csvResponse, toCsv } from '../lib/csv'
 import { loadContract, contractDetail } from './contracts'
-import { refreshReadiness } from './items'
+import { recalculate } from '../lib/contractMoney'
+import { pointsBalance } from '../lib/points'
 
 const app = new Hono<AppEnv>()
 
@@ -86,19 +86,33 @@ app.post('/', async (c) => {
   if (!Number.isFinite(amount) || amount <= 0) throw badRequest('El monto del abono debe ser mayor a cero.')
   const paidAt = String(body.paid_at ?? todayISO())
   if (!isDate(paidAt)) throw badRequest('La fecha del abono no es válida.')
-  const method = body.method === 'transfer' ? 'transfer' : body.method === 'cash' ? 'cash' : null
-  if (!method) throw badRequest('Elige si fue efectivo o transferencia.')
+  const method = body.method === 'transfer' ? 'transfer' : body.method === 'cash' ? 'cash' : body.method === 'points' ? 'points' : null
+  if (!method) throw badRequest('Elige si fue efectivo, transferencia o puntos.')
+
+  // Con puntos no hay nota ni foto que tomar: el comprobante es el propio
+  // movimiento de puntos, que queda en el historial de la clienta. 1 punto = $1.
+  if (method === 'points') {
+    if (amount % 100 !== 0) throw badRequest('Con puntos sólo se pagan pesos completos: 1 punto = $1.')
+    if (!contract.customer_id) throw conflict('Este contrato no tiene clienta a quien descontarle puntos.')
+    const available = await pointsBalance(c.env.DB, contract.customer_id)
+    if (amount / 100 > available) throw conflict(`La clienta tiene ${available} puntos; no alcanzan para $${amount / 100}.`, 'not_enough_points')
+  }
 
   const fileIds = (body.file_ids ?? []).filter((id) => typeof id === 'string' && id.length > 0)
-  if (fileIds.length === 0) {
+  if (fileIds.length === 0 && method !== 'points') {
     throw conflict('Un abono no se puede registrar sin el comprobante. Toma la foto antes de guardar.')
   }
-  const files = await all<{ id: string }>(
-    c.env.DB,
-    `SELECT id FROM files WHERE store_id = ? AND id IN (${fileIds.map(() => '?').join(',')})`,
-    s.store, ...fileIds,
-  )
-  if (files.length !== fileIds.length) throw notFound('Alguna de las fotos ya no existe. Vuelve a tomarla.')
+  if (fileIds.length > 0) {
+    // Sólo fotos sueltas o ya de este contrato: no se puede tomar prestado el
+    // archivo de otro contrato y cambiarle de dueño.
+    const files = await all<{ id: string }>(
+      c.env.DB,
+      `SELECT id FROM files WHERE store_id = ? AND (contract_id IS NULL OR contract_id = ?)
+          AND id IN (${fileIds.map(() => '?').join(',')})`,
+      s.store, contract.id, ...fileIds,
+    )
+    if (files.length !== fileIds.length) throw notFound('Alguna de las fotos ya no existe. Vuelve a tomarla.')
+  }
 
   let installmentId: number | null = null
   if (body.installment_id) {
@@ -108,24 +122,33 @@ app.post('/', async (c) => {
     installmentId = target.id
   }
 
-  // Insertar, adjuntar y recalcular en un solo batch: nunca queda un pago sin
-  // comprobante ni un saldo a medias.
-  const inserted = await c.env.DB.batch<{ id: number }>([
+  // El abono, sus comprobantes, los puntos que se usaron y la bitácora van en
+  // un solo batch (una transacción): nunca queda un pago sin su foto ni unos
+  // puntos descontados sin abono. D1 escribe de uno en uno, así que dentro del
+  // batch el abono recién insertado es el `MAX(id)` de este contrato.
+  const newId = `(SELECT MAX(id) FROM payments WHERE contract_id = ${Number(contract.id)})`
+  const batch = await c.env.DB.batch<{ id: number }>([
     stmt(c.env.DB,
       `INSERT INTO payments (contract_id, store_id, paid_at, amount_cents, method, receipt_folio, collected_by, installment_id)
        VALUES (?,?,?,?,?,?,?,?) RETURNING id`,
       contract.id, s.store, paidAt, amount, method, String(body.receipt_folio ?? '').trim() || null, s.userId, installmentId),
+    ...fileIds.map((id) => stmt(c.env.DB, `INSERT INTO payment_files (payment_id, file_id) VALUES (${newId}, ?)`, id)),
+    ...fileIds.map((id) => stmt(c.env.DB, `UPDATE files SET contract_id = ?, kind = 'receipt' WHERE id = ?`, contract.id, id)),
+    ...(method === 'points'
+      ? [stmt(c.env.DB,
+          `INSERT INTO customer_points (store_id, customer_id, points, kind, reason, payment_id, contract_id, created_by)
+           VALUES (?,?,?, 'payment', ?, ${newId}, ?, ?)`,
+          s.store, contract.customer_id, -(amount / 100), `Pago del contrato ${contract.folio}`, contract.id, s.userId)]
+      : []),
+    stmt(c.env.DB,
+      `INSERT INTO audit_log (user_id, store_id, entity, entity_id, action, after)
+       VALUES (?, ?, 'payment', ${newId}, 'create', ?)`,
+      s.userId, s.store, JSON.stringify({ folio: contract.folio, amount_cents: amount, method })),
   ])
-  const paymentId = Number(inserted[0]?.results?.[0]?.id)
+  const paymentId = Number(batch[0]?.results?.[0]?.id)
   if (!paymentId) throw conflict('No se pudo registrar el abono. Vuelve a intentar.')
 
-  await c.env.DB.batch([
-    ...fileIds.map((id) => stmt(c.env.DB, `INSERT INTO payment_files (payment_id, file_id) VALUES (?,?)`, paymentId, id)),
-    ...fileIds.map((id) => stmt(c.env.DB, `UPDATE files SET contract_id = ?, kind = 'receipt' WHERE id = ?`, contract.id, id)),
-    auditStmt(c.env.DB, { session: s, entity: 'payment', entityId: paymentId, action: 'create', after: { folio: contract.folio, amount_cents: amount, method } }),
-  ])
-
-  const ledger = await recalculate(c.env.DB, contract.id, s.store)
+  const ledger = await recalculate(c.env.DB, contract.id)
 
   return c.json({ payment_id: paymentId, ledger }, 201)
 })
@@ -141,47 +164,30 @@ app.post('/:id{[0-9]+}/void', requireOwner, async (c) => {
   const reason = String(body.reason ?? '').trim()
   if (!reason) throw badRequest('Escribe el motivo de la cancelación.')
 
-  const payment = await one<{ id: number; contract_id: number; voided_at: string | null; amount_cents: number }>(
-    c.env.DB, `SELECT id, contract_id, voided_at, amount_cents FROM payments WHERE id = ? AND store_id = ?`, id, s.store)
+  const payment = await one<{ id: number; contract_id: number; voided_at: string | null; amount_cents: number; method: string; customer_id: number | null; folio: string }>(
+    c.env.DB,
+    `SELECT p.id, p.contract_id, p.voided_at, p.amount_cents, p.method, ct.customer_id, ct.folio
+       FROM payments p JOIN contracts ct ON ct.id = p.contract_id
+      WHERE p.id = ? AND p.store_id = ?`, id, s.store)
   if (!payment) throw notFound('No se encontró ese abono.')
   if (payment.voided_at) throw conflict('Ese abono ya estaba cancelado.')
 
   await c.env.DB.batch([
     stmt(c.env.DB, `UPDATE payments SET voided_at = ?, voided_by = ?, void_reason = ? WHERE id = ?`, nowIso(), s.userId, reason, payment.id),
     auditStmt(c.env.DB, { session: s, entity: 'payment', entityId: payment.id, action: 'void', before: { amount_cents: payment.amount_cents }, after: { reason } }),
+    // Un abono con puntos que se cancela le devuelve los puntos a la clienta,
+    // con un renglón nuevo: el historial nunca se borra.
+    ...(payment.method === 'points' && payment.customer_id
+      ? [stmt(c.env.DB,
+          `INSERT INTO customer_points (store_id, customer_id, points, kind, reason, payment_id, contract_id, created_by)
+           VALUES (?,?,?, 'payment_void', ?, ?, ?, ?)`,
+          s.store, payment.customer_id, payment.amount_cents / 100,
+          `Se canceló el pago con puntos del contrato ${payment.folio}: ${reason}`, payment.id, payment.contract_id, s.userId)]
+      : []),
   ])
-  const ledger = await recalculate(c.env.DB, payment.contract_id, s.store)
+  const ledger = await recalculate(c.env.DB, payment.contract_id)
   return c.json({ ok: true, ledger })
 })
-
-/**
- * El saldo es siempre `total − suma de pagos no cancelados`. De ahí se derivan
- * el estado del contrato y si el vestido está listo.
- */
-async function recalculate(db: D1Database, contractId: number, store: string) {
-  const contract = await one<{ id: number; total_cents: number; status: string }>(
-    db, `SELECT id, total_cents, status FROM contracts WHERE id = ?`, contractId)
-  if (!contract) throw notFound('No se encontró el contrato.')
-
-  const installments = await all<InstallmentRow>(
-    db, `SELECT id, seq, due_type, due_date, amount_cents FROM installments WHERE contract_id = ? ORDER BY seq`, contractId)
-  const payments = await all<PaymentRow>(
-    db, `SELECT id, paid_at, amount_cents, installment_id, voided_at FROM payments WHERE contract_id = ?`, contractId)
-
-  const ledger = buildLedger(contract.total_cents, installments, payments, todayISO())
-  const balance = balanceOf(contract.total_cents, payments)
-
-  if (contract.status === 'active' && balance <= 0) {
-    await stmt(db, `UPDATE contracts SET status = 'paid', updated_at = ? WHERE id = ? AND status = 'active'`, nowIso(), contractId).run()
-  } else if (contract.status === 'paid' && balance > 0) {
-    await stmt(db, `UPDATE contracts SET status = 'active', updated_at = ? WHERE id = ? AND status = 'paid'`, nowIso(), contractId).run()
-  }
-
-  const item = await one<{ id: number }>(db, `SELECT id FROM items WHERE contract_id = ?`, contractId)
-  if (item) await refreshReadiness(db, item.id)
-  void store
-  return ledger
-}
 
 /** Lo que hace falta para el formulario: la parcialidad que toca y su monto. */
 app.get('/next/:folio', async (c) => {

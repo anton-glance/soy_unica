@@ -58,11 +58,8 @@ describe('lo que queda escrito de una sesión que se identifica y no compra', ()
     await tablet.post(`/api/sessions/${named}/favorites`, { item_id: dress.id })
     await tablet.post(`/api/sessions/${named}/favorites`, { item_id: otherDress.id })
 
-    // El traspaso es un hecho de la sesión y pide el NIP en el servidor.
-    const sinNip = await tablet.refusal(`/api/sessions/${named}/handover`, { pin: '9999' })
-    expect(sinNip.status).toBe(401)
-
-    const handover = await tablet.post<{ favorites: string[] }>(`/api/sessions/${named}/handover`, { pin: '1111' })
+    // El traspaso es un hecho de la sesión; ya no pide NIP (sólo la entrada).
+    const handover = await tablet.post<{ favorites: string[] }>(`/api/sessions/${named}/handover`)
     expect(handover.favorites).toEqual([dress.code, otherDress.code])
 
     const { events } = await state(named)

@@ -9,6 +9,8 @@ import { buildLedger, suggestedLateFee, type InstallmentRow, type PaymentRow } f
 import { hotelCharge } from '../lib/items'
 import { nowIso, todayISO } from '../lib/dates'
 import { renderTemplate } from '../lib/template'
+import { paidCents, recalculate, shiftScheduleStmts } from '../lib/contractMoney'
+import { pointsBalance } from '../lib/points'
 
 const app = new Hono<AppEnv>()
 
@@ -84,7 +86,16 @@ export async function contractDetail(db: D1Database, store: string, contract: Co
     today,
   })
 
-  return { contract, customer, lines, installments, payments, documents, item, ledger, hotel, late_fee, store: storeRow, seller }
+  // Cada cambio de valor, con su motivo: la historia que explica el total.
+  const adjustments = await all<{ id: number; delta_cents: number; reason: string; total_before_cents: number; total_after_cents: number; created_at: string; by_name: string | null }>(
+    db,
+    `SELECT a.id, a.delta_cents, a.reason, a.total_before_cents, a.total_after_cents, a.created_at, u.name AS by_name
+       FROM contract_adjustments a LEFT JOIN users u ON u.id = a.created_by
+      WHERE a.contract_id = ? ORDER BY a.created_at DESC, a.id DESC`,
+    contract.id)
+  const points_balance = contract.customer_id ? await pointsBalance(db, contract.customer_id) : 0
+
+  return { contract, customer, lines, installments, payments, documents, item, ledger, hotel, late_fee, store: storeRow, seller, adjustments, points_balance }
 }
 
 app.get('/:folio', async (c) => {
@@ -122,16 +133,87 @@ app.post('/:folio/accessories', async (c) => {
 
   const sortRow = await one<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM contract_items WHERE contract_id = ?`, contract.id)
   const now = nowIso()
-  await c.env.DB.batch([
+  // Lo agregado se suma al total y también al calendario (a la última
+  // parcialidad), para que el plan siga sumando lo que debe. La existencia se
+  // descuenta primero y el resto del batch sólo escribe si de verdad quedaba
+  // una: dos tabletas agregando la última pieza a la vez ya no la venden dos
+  // veces (ni un doble toque agrega el renglón dos veces sin existencia).
+  const stocked = item.quantity !== null
+  const results = await c.env.DB.batch([
+    ...(stocked ? [stmt(c.env.DB, `UPDATE items SET quantity = quantity - 1, updated_at = ? WHERE id = ? AND quantity > 0`, now, item.id)] : []),
     stmt(c.env.DB, `INSERT INTO contract_items (contract_id, item_id, description, price_cents, line_kind, sort, added_at)
-                    VALUES (?,?,?,?, 'accessory', ?, ?)`, contract.id, item.id, `${item.name} (${item.code})`, item.price_cents, (sortRow?.n ?? 0) + 1, now),
-    stmt(c.env.DB, `UPDATE contracts SET total_cents = total_cents + ?, updated_at = ? WHERE id = ?`, item.price_cents, now, contract.id),
-    ...(item.quantity !== null
-      ? [stmt(c.env.DB, `UPDATE items SET quantity = quantity - 1, updated_at = ? WHERE id = ? AND quantity > 0`, now, item.id)]
-      : []),
+                    SELECT ?,?,?,?, 'accessory', ?, ? WHERE ${stocked ? 'changes() = 1' : '1'}`,
+      contract.id, item.id, `${item.name} (${item.code})`, item.price_cents, (sortRow?.n ?? 0) + 1, now),
+  ])
+  const added = (results[results.length - 1]?.meta?.changes ?? 0) === 1
+  if (!added) throw conflict(`«${item.name}» ya no tiene existencias.`, 'out_of_stock')
+
+  await c.env.DB.batch([
+    stmt(c.env.DB, `UPDATE contracts SET total_cents = total_cents + ?, list_total_cents = list_total_cents + ?, updated_at = ? WHERE id = ?`,
+      item.price_cents, item.price_cents, now, contract.id),
+    ...(await shiftScheduleStmts(c.env.DB, contract.id, item.price_cents)),
     auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'accessory_added', after: { item: item.code, price_cents: item.price_cents } }),
   ])
+  // Un contrato liquidado vuelve a «activo»: ahora debe lo que se agregó.
+  await recalculate(c.env.DB, contract.id)
   return c.json({ ok: true, total_cents: contract.total_cents + item.price_cents })
+})
+
+/**
+ * Ajuste del valor del contrato: [+/−] y un monto, con el motivo obligatorio.
+ * Lo pueden hacer la dueña y las vendedoras. El total nuevo no puede quedar
+ * debajo de lo ya pagado (para devolver dinero primero se cancela un abono), y
+ * el calendario se mueve con la misma regla que un accesorio agregado.
+ */
+app.post('/:folio/adjust', async (c) => {
+  const s = c.get('session')
+  const contract = await loadContract(c.env.DB, s.store, c.req.param('folio'))
+  if (!['active', 'paid', 'delivered'].includes(contract.status)) {
+    throw conflict('Sólo se puede ajustar el valor de un contrato ya firmado.')
+  }
+  const body = await readJson<{ delta_cents?: number; reason?: string }>(c)
+  const delta = Math.trunc(Number(body.delta_cents))
+  const reason = String(body.reason ?? '').trim()
+  if (!Number.isFinite(delta) || delta === 0) throw badRequest('Escribe el monto del ajuste.')
+  if (!reason) throw badRequest('Escribe por qué cambia el valor del contrato.')
+
+  const after = contract.total_cents + delta
+  if (after < 0) throw badRequest('El total del contrato no puede quedar en negativo.')
+  const paid = await paidCents(c.env.DB, contract.id)
+  if (after < paid) {
+    throw conflict(`Ya pagó ${(paid / 100).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })}: el total no puede quedar debajo de eso. Si hay que devolver dinero, primero cancela el abono.`, 'below_paid')
+  }
+
+  const now = nowIso()
+  await c.env.DB.batch([
+    stmt(c.env.DB,
+      `INSERT INTO contract_adjustments (contract_id, store_id, delta_cents, reason, total_before_cents, total_after_cents, created_by)
+       VALUES (?,?,?,?,?,?,?)`,
+      contract.id, s.store, delta, reason, contract.total_cents, after, s.userId),
+    stmt(c.env.DB, `UPDATE contracts SET total_cents = ?, updated_at = ? WHERE id = ?`, after, now, contract.id),
+    ...(await shiftScheduleStmts(c.env.DB, contract.id, delta)),
+    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'adjust', before: { total_cents: contract.total_cents }, after: { total_cents: after, delta_cents: delta, reason } }),
+  ])
+  await recalculate(c.env.DB, contract.id)
+  return c.json(await contractDetail(c.env.DB, s.store, await loadContract(c.env.DB, s.store, contract.folio)))
+})
+
+/**
+ * Comentarios libres del contrato. Es un solo texto que se reescribe (POST y no
+ * PATCH, para que las vendedoras también puedan); cada cambio queda en la
+ * bitácora con el texto de antes.
+ */
+app.post('/:folio/notes', async (c) => {
+  const s = c.get('session')
+  const contract = await loadContract(c.env.DB, s.store, c.req.param('folio'))
+  const body = await readJson<{ notes?: string }>(c)
+  const notes = String(body.notes ?? '').slice(0, 10_000)
+  if (notes === (contract.notes ?? '')) return c.json({ ok: true, notes })
+  await c.env.DB.batch([
+    stmt(c.env.DB, `UPDATE contracts SET notes = ?, updated_at = ? WHERE id = ?`, notes.trim() ? notes : null, nowIso(), contract.id),
+    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'notes', before: { notes: contract.notes }, after: { notes } }),
+  ])
+  return c.json({ ok: true, notes })
 })
 
 /** Datos ya armados para las dos hojas: medidas y contrato. */
@@ -178,7 +260,10 @@ app.post('/:folio/documents', async (c) => {
   if (kind !== 'adjustments' && kind !== 'delivery' && kind !== 'receipt') {
     throw badRequest('Ese tipo de documento no se agrega desde aquí.')
   }
-  const file = await one<{ id: string }>(c.env.DB, `SELECT id FROM files WHERE id = ? AND store_id = ?`, String(body.file_id), s.store)
+  // Sólo una foto suelta o ya de este contrato: no se puede tomar la de otro
+  // contrato (su contrato firmado, por ejemplo) y cambiarle de dueño.
+  const file = await one<{ id: string }>(c.env.DB,
+    `SELECT id FROM files WHERE id = ? AND store_id = ? AND (contract_id IS NULL OR contract_id = ?)`, String(body.file_id), s.store, contract.id)
   if (!file) throw notFound('No se encontró esa foto.')
   await c.env.DB.batch([
     stmt(c.env.DB, `UPDATE files SET contract_id = ?, kind = ? WHERE id = ?`, contract.id, kind, file.id),

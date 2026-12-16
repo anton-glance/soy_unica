@@ -23,7 +23,3 @@ export function stmt(db: D1Database, sql: string, ...args: Bind[]): D1PreparedSt
 export function digitsOnly(value: string): string {
   return value.replace(/\D/g, '')
 }
-
-export function boolInt(value: unknown): number {
-  return value ? 1 : 0
-}

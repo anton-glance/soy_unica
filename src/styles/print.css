@@ -40,7 +40,6 @@
 .print-folio { font-size: 18pt; font-weight: var(--weight-medium); letter-spacing: .02em; white-space: nowrap; }
 
 .print-rule { border: 0; border-top: 1pt solid #000; margin: 0 0 4mm; }
-.print-title { font-family: var(--font-display); font-size: 15pt; text-align: center; margin: 0 0 4mm; }
 
 /* Campos en línea con raya para escribir a mano, como el formato original. */
 .print-fields { display: flex; flex-wrap: wrap; gap: 2mm 3.5mm; align-items: baseline; }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, del, get, patch, post, put } from '../lib/api'
 import { dateMX, money, parseMoney } from '../lib/format'
 import { useSession } from '../lib/session'
@@ -87,14 +87,26 @@ export function Inventory() {
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
+  // Lo tecleado se espera 250 ms antes de consultar (antes cada tecla era una
+  // consulta), y sólo la respuesta de la consulta más reciente se pinta: una
+  // lenta que llega tarde ya no pisa los resultados nuevos.
+  const [query, setQuery] = useState(q)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(q), 250)
+    return () => window.clearTimeout(timer)
+  }, [q])
+  const latest = useRef(0)
+
   const load = useCallback(async () => {
-    const params = new URLSearchParams({ q, status, kind, sort, dir })
+    const ticket = ++latest.current
+    const params = new URLSearchParams({ q: query, status, kind, sort, dir })
     if (review) params.set('review', '1')
     if (unavailable) params.set('unavailable', '1')
     try {
       const { data, stale: fromCache } = await get<{
         items: Item[]; counts: { status: string; n: number }[]; review_count: number; unavailable_count: number; total: number
       }>(`/items?${params}`)
+      if (ticket !== latest.current) return
       setItems(data.items)
       setCounts(data.counts)
       setReviewCount(data.review_count ?? 0)
@@ -103,9 +115,10 @@ export function Inventory() {
       setStale(fromCache)
       setError(null)
     } catch (err) {
+      if (ticket !== latest.current) return
       setError(err instanceof Error ? err.message : 'No se pudo cargar el inventario.')
     }
-  }, [q, status, kind, sort, dir, review, unavailable])
+  }, [query, status, kind, sort, dir, review, unavailable])
 
   useEffect(() => { void load() }, [load])
 

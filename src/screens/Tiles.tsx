@@ -8,6 +8,7 @@ import { Dialog } from '../components/Dialog'
 import { IconButton } from '../components/IconButton'
 import { Screen } from '../components/Screen'
 import { CloseControl, SESSION_KEY, type CloseControlHandle } from './SalesSession'
+import { runSheetsIfDue, type DriveStatus } from './Backup'
 
 const TILES = [
   { to: '/sesion', label: 'Nueva novia' },
@@ -47,6 +48,16 @@ export function Tiles() {
   // El `ref` sólo queda montado hasta después de este renglón: abrir su NIP
   // aquí, en cuanto cambia a qué sesión se va a cerrar.
   useEffect(() => { if (closingId !== null) closeRef.current?.open() }, [closingId])
+
+  // El respaldo semanal de las hojas en Google Drive: si ya pasó una semana,
+  // esta tableta lo hace en segundo plano en cuanto entra la dueña. No estorba
+  // nada en pantalla; si falla, Ajustes lo dice y se reintenta la próxima vez.
+  useEffect(() => {
+    if (me?.role !== 'owner') return
+    void get<DriveStatus>('/gdrive/status')
+      .then(({ data }) => runSheetsIfDue(data))
+      .catch(() => undefined)
+  }, [me?.role])
 
   // El nombre de la sucursal ya trae la marca, y el nombre sembrado puede
   // coincidir con el rol: ninguno de los dos se repite.
@@ -166,7 +177,7 @@ export function Tiles() {
       )}
 
       {/*
-        El mismo NIP + motivo de siempre, sin botón propio (trigger nulo):
+        La misma confirmación de cierre, sin botón propio (trigger nulo):
         aquí lo dispara el «Cerrarla» de arriba. La lista de sesiones sigue
         montada debajo — si la vendedora cancela a media pregunta, vuelve a
         verse tal como la dejó, sin quedar varada en una pantalla en blanco.
@@ -177,6 +188,9 @@ export function Tiles() {
           ref={closeRef}
           sessionId={closingId}
           trigger={() => null}
+          // Al cancelar se suelta `closingId`: si no, tocar «Cerrarla» otra vez
+          // en la misma sesión no cambiaba nada y la pregunta nunca reaparecía.
+          onCancel={() => setClosingId(null)}
           onClosed={() => { setClosingId(null); setOpenSessions(null); navigate('/sesion') }}
         />
       )}

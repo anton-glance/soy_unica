@@ -20,10 +20,12 @@ migrations_dir = "db/migrations"
 binding = "R2"
 bucket_name = "soy-unica-files"
 
-# The abandoned-session sweep: every hour, on the hour. With the default
-# four-hour timeout, a session left open is released the same night.
+# Every 10 minutes: a small batch of photos to the Google Drive backup (if it
+# is connected), and on the first run of each hour the abandoned-session sweep.
+# With the default four-hour timeout, a session left open is released the same
+# night. The free plan allows this: 144 short runs a day.
 [triggers]
-crons = ["0 * * * *"]
+crons = ["*/10 * * * *"]
 
 [observability]
 enabled = true

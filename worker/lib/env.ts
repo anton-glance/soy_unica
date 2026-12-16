@@ -3,6 +3,11 @@ export interface Env {
   R2: R2Bucket
   ASSETS?: Fetcher
   JWT_SECRET: string
+  /** Respaldo en Google Drive (docs/BACKUP.md). Sin ellos, el respaldo se ofrece apagado. */
+  GOOGLE_CLIENT_ID?: string
+  GOOGLE_CLIENT_SECRET?: string
+  /** Dirección pública de la app, si el Worker no la ve tal cual (desarrollo local detrás de Vite). */
+  PUBLIC_URL?: string
 }
 
 export type StoreId = 'mty' | 'cdmx'

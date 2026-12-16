@@ -75,9 +75,6 @@ export const STATUS_ES: Record<ItemStatus, string> = {
   retired: 'Retirado',
 }
 
-/** Un vestido único vive en un solo contrato vigente a la vez. */
-export const CONTRACT_HOLDING_STATUSES = ['active', 'paid', 'delivered'] as const
-
 /**
  * Hotel de vestido: se acumula por día una vez pasada la ventana libre desde
  * que se le avisó a la novia que estaba listo.
