@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { get, post } from '../lib/api'
 import { dateTimeMX, money, parseMoney } from '../lib/format'
 import { ActionButton } from '../components/ActionButton'
+import { Dialog } from '../components/Dialog'
 import { Field } from '../components/Field'
 
 /**
@@ -43,106 +44,124 @@ export interface Adjustment {
   created_at: string; by_name: string | null
 }
 
-export function ContractAdjust({ folio, total, paid, adjustments, onDone }: {
-  folio: string; total: number; paid: number; adjustments: Adjustment[]; onDone: (message: string) => Promise<void>
+/**
+ * [+/−] y el monto. El motivo se pide en un diálogo al confirmar, que dice de
+ * cuánto a cuánto cambia el total. Cada ajuste queda, con su motivo, en el
+ * historial del pie de la ficha.
+ */
+export function ContractAdjust({ folio, total, paid, onDone }: {
+  folio: string; total: number; paid: number; onDone: (message: string) => Promise<void>
 }) {
   const [sign, setSign] = useState<Sign>(1)
   const [amount, setAmount] = useState('')
   const [reason, setReason] = useState('')
+  const [asking, setAsking] = useState(false)
   const cents = parseMoney(amount) ?? 0
   const after = total + sign * cents
   const belowPaid = sign === -1 && after < paid
+
+  function close() { setAsking(false); setReason('') }
 
   return (
     <div className="subpanel">
       <h4>Ajustar el valor del contrato</h4>
       <SignedAmount sign={sign} onSign={setSign} value={amount} onValue={setAmount} label="Monto del ajuste" placeholder="0.00" />
-      {cents > 0 && (
-        <>
-          <p className={belowPaid ? 'state late' : 'muted'}>
-            {belowPaid
-              ? `Ya pagó ${money(paid)}: el total no puede quedar debajo de eso. Si hay que devolver dinero, primero se cancela el abono.`
-              : `El total pasa de ${money(total)} a ${money(after)}. ${sign === 1 ? 'Se suma' : 'Se resta'} en las últimas parcialidades del plan.`}
-          </p>
-          <Field label="¿Por qué cambia el valor? (obligatorio)">
-            {(id) => <textarea id={id} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Descuento autorizado por la dueña, cambio de modelo, cargo de ajuste extra…" />}
-          </Field>
-          <ActionButton
-            disabled={!reason.trim() || belowPaid || after < 0}
-            done="Ajuste aplicado"
-            onAction={async () => {
-              await post(`/contracts/${encodeURIComponent(folio)}/adjust`, { delta_cents: sign * cents, reason: reason.trim() })
-              setAmount(''); setReason(''); setSign(1)
-              await onDone(`Valor ajustado: ${sign === 1 ? '+' : '−'}${money(cents)}. Nuevo total ${money(after)}.`)
-            }}
-          >
-            {sign === 1 ? `Sumar ${money(cents)}` : `Restar ${money(cents)}`}
-          </ActionButton>
-        </>
+      {belowPaid && (
+        <p className="state late">
+          Ya pagó {money(paid)}: el total no puede quedar debajo de eso. Si hay que devolver dinero, primero se cancela el abono.
+        </p>
       )}
+      <div className="row">
+        <button type="button" className="btn-quiet" disabled={cents <= 0 || belowPaid || after < 0} onClick={() => setAsking(true)}>
+          {cents > 0 ? `${sign === 1 ? 'Sumar' : 'Restar'} ${money(cents)}` : 'Aplicar ajuste'}
+        </button>
+      </div>
 
-      {adjustments.length > 0 && (
-        <div className="feed">
-          {adjustments.map((a) => (
-            <div key={a.id} className="feed__row">
-              <span className={`feed__amount mono ${a.delta_cents > 0 ? 'is-plus' : 'is-minus'}`}>
-                {a.delta_cents > 0 ? '+' : '−'}{money(Math.abs(a.delta_cents))}
-              </span>
-              <span className="feed__text">
-                {a.reason}
-                <span className="muted"> · {dateTimeMX(a.created_at)}{a.by_name ? ` · ${a.by_name}` : ''} · total {money(a.total_before_cents)} → {money(a.total_after_cents)}</span>
-              </span>
-            </div>
-          ))}
-        </div>
+      {asking && (
+        <Dialog
+          title="Cambiar el valor del contrato"
+          onCancel={close}
+          closeLabel="Cancelar"
+          narrow
+          actions={
+            <>
+              <button type="button" className="btn-quiet" onClick={close}>Cancelar</button>
+              <ActionButton
+                disabled={!reason.trim()}
+                done="Ajuste aplicado"
+                onAction={async () => {
+                  await post(`/contracts/${encodeURIComponent(folio)}/adjust`, { delta_cents: sign * cents, reason: reason.trim() })
+                  setAmount(''); setSign(1); close()
+                  await onDone(`Valor ajustado: ${sign === 1 ? '+' : '−'}${money(cents)}. Nuevo total ${money(after)}.`)
+                }}
+              >
+                Continuar
+              </ActionButton>
+            </>
+          }
+        >
+          <p>El valor del contrato cambiará de <b className="mono">{money(total)}</b> a <b className="mono">{money(after)}</b>. Escribe por qué.</p>
+          <Field label="Motivo (obligatorio)">
+            {(id) => (
+              <textarea
+                id={id} autoFocus value={reason} onChange={(e) => setReason(e.target.value)}
+                placeholder="Descuento autorizado por la dueña, cambio de modelo, cargo de ajuste extra…"
+              />
+            )}
+          </Field>
+        </Dialog>
       )}
     </div>
   )
 }
 
-// ───────────────────────────────────────────────── comentarios del contrato ──
-export function ContractNotes({ folio, notes }: { folio: string; notes: string | null }) {
-  const [text, setText] = useState(notes ?? '')
-  const [saved, setSaved] = useState(notes ?? '')
-  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+// ─────────────────────────────────────────── comentarios e historial ──
+export interface TimelineEntry { at: string; kind: string; text: string; by: string | null }
 
-  // Si el contrato se recarga desde otro lado, se toma lo nuevo sólo si aquí
-  // no hay cambios sin guardar.
-  useEffect(() => {
-    setSaved(notes ?? '')
-    setText((current) => (current === saved ? notes ?? '' : current))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notes])
 
-  async function save() {
-    if (text === saved) return
-    setState('saving')
-    try {
-      await post(`/contracts/${encodeURIComponent(folio)}/notes`, { notes: text })
-      setSaved(text)
-      setState('saved')
-    } catch {
-      setState('error')
-    }
-  }
+/**
+ * El pie de la ficha: un renglón para escribir un comentario y guardarlo, y
+ * debajo el historial completo de sólo lectura — la clienta registrada, el
+ * contrato, las medidas, cada pago, los ajustes con su motivo, los accesorios,
+ * los puntos y los comentarios—, lo más reciente arriba.
+ */
+export function ContractLog({ folio, timeline }: { folio: string; timeline: TimelineEntry[] }) {
+  const [entries, setEntries] = useState(timeline)
+  const [text, setText] = useState('')
+  useEffect(() => { setEntries(timeline) }, [timeline])
 
   return (
     <div className="panel">
-      <h3 className="panel__title">Comentarios</h3>
-      <Field label="Notas libres del contrato">
-        {(id) => (
-          <textarea
-            id={id} rows={4} value={text} onChange={(e) => { setText(e.target.value); setState('idle') }} onBlur={() => void save()}
-            placeholder="Lo que hay que recordar de esta novia: arreglos acordados, cómo prefiere que la contacten, lo que prometimos…"
-          />
-        )}
-      </Field>
-      <p className={state === 'error' ? 'err' : 'hint'} role={state === 'error' ? 'alert' : undefined}>
-        {state === 'saving' ? 'Guardando…'
-          : state === 'saved' ? 'Guardado.'
-          : state === 'error' ? 'No se pudo guardar. Revisa la conexión y vuelve a tocar fuera del cuadro.'
-          : text !== saved ? 'Se guarda al tocar fuera del cuadro.' : 'Se guarda solo.'}
-      </p>
+      <h3 className="panel__title">Comentarios e historial</h3>
+      <div className="comment-row">
+        <Field label="Nuevo comentario">
+          {(id) => (
+            <input id={id} type="text" value={text} onChange={(e) => setText(e.target.value)} maxLength={4000}
+              placeholder="Prefiere WhatsApp por la tarde, quedó de traer los zapatos…" />
+          )}
+        </Field>
+        <ActionButton
+          disabled={!text.trim()}
+          done="Guardado"
+          onAction={async () => {
+            const res = await post<{ timeline: TimelineEntry[] }>(`/contracts/${encodeURIComponent(folio)}/comments`, { body: text.trim() })
+            setEntries(res.timeline)
+            setText('')
+          }}
+        >
+          Guardar
+        </ActionButton>
+      </div>
+
+      <ol className="timeline">
+        {entries.map((e, i) => (
+          <li key={`${e.at}-${i}`} className={`timeline__item timeline__item--${e.kind}`}>
+            <span className="timeline__meta">{dateTimeMX(e.at)}{e.by ? ` · ${e.by}` : ''}</span>
+            <span className="timeline__text">{e.kind === 'comment' && <b>Comentario: </b>}{e.text}</span>
+          </li>
+        ))}
+        {entries.length === 0 && <li className="muted">Sin movimientos todavía.</li>}
+      </ol>
     </div>
   )
 }

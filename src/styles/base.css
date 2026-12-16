@@ -780,3 +780,16 @@ a.btn-main, a.btn-quiet { text-decoration: none; }
 .signed + p, .signed ~ .state { margin: var(--space-6) 0 var(--space-7); }
 .subpanel > .row, .subpanel > .state { margin-top: var(--space-7); }
 .panel > .hint + .signed { margin-top: var(--space-8); }
+
+/* Comentarios e historial (pie de la ficha). */
+.row--tight { gap: var(--space-5); align-items: center; flex-wrap: nowrap; }
+.comment-row { display: flex; gap: var(--space-7); align-items: flex-end; flex-wrap: wrap; }
+.comment-row .field { flex: 1; min-width: 240px; margin-bottom: 0; }
+.timeline { list-style: none; margin: var(--space-9) 0 0; padding: 0; }
+.timeline__item { display: grid; grid-template-columns: 11.5rem 1fr; gap: var(--space-7); padding: var(--space-5) 0; border-bottom: 1px solid var(--linen); font-size: var(--text-md); }
+.timeline__meta { color: var(--ink-faint); font-size: var(--text-label); padding-top: 2px; }
+.timeline__text { color: var(--ink-soft); overflow-wrap: anywhere; }
+.timeline__text b { color: var(--ink); font-weight: var(--weight-medium); }
+.timeline__item--comment .timeline__text { color: var(--ink); }
+.timeline__item--payment_void .timeline__text, .timeline__item--accessory_remove .timeline__text { color: var(--clay); }
+@media (max-width: 640px) { .timeline__item { grid-template-columns: 1fr; gap: var(--space-2); } }

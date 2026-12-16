@@ -11,6 +11,7 @@ import { nowIso, todayISO } from '../lib/dates'
 import { renderTemplate } from '../lib/template'
 import { paidCents, recalculate, shiftScheduleStmts } from '../lib/contractMoney'
 import { pointsBalance } from '../lib/points'
+import { contractTimeline } from '../lib/timeline'
 
 const app = new Hono<AppEnv>()
 
@@ -31,6 +32,7 @@ export interface ContractFull {
   status: string
   printed_at: string | null
   notes: string | null
+  created_at: string
 }
 
 export async function loadContract(db: D1Database, store: string, folio: string): Promise<ContractFull> {
@@ -95,7 +97,10 @@ export async function contractDetail(db: D1Database, store: string, contract: Co
     contract.id)
   const points_balance = contract.customer_id ? await pointsBalance(db, contract.customer_id) : 0
 
-  return { contract, customer, lines, installments, payments, documents, item, ledger, hotel, late_fee, store: storeRow, seller, adjustments, points_balance }
+  // El historial de sólo lectura del pie de la ficha (comentarios incluidos).
+  const timeline = await contractTimeline(db, contract)
+
+  return { contract, customer, lines, installments, payments, documents, item, ledger, hotel, late_fee, store: storeRow, seller, adjustments, points_balance, timeline }
 }
 
 app.get('/:folio', async (c) => {
@@ -152,7 +157,7 @@ app.post('/:folio/accessories', async (c) => {
     stmt(c.env.DB, `UPDATE contracts SET total_cents = total_cents + ?, list_total_cents = list_total_cents + ?, updated_at = ? WHERE id = ?`,
       item.price_cents, item.price_cents, now, contract.id),
     ...(await shiftScheduleStmts(c.env.DB, contract.id, item.price_cents)),
-    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'accessory_added', after: { item: item.code, price_cents: item.price_cents } }),
+    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'accessory_added', after: { item: item.code, description: `${item.name} (${item.code})`, price_cents: item.price_cents } }),
   ])
   // Un contrato liquidado vuelve a «activo»: ahora debe lo que se agregó.
   await recalculate(c.env.DB, contract.id)
@@ -199,21 +204,65 @@ app.post('/:folio/adjust', async (c) => {
 })
 
 /**
- * Comentarios libres del contrato. Es un solo texto que se reescribe (POST y no
- * PATCH, para que las vendedoras también puedan); cada cambio queda en la
- * bitácora con el texto de antes.
+ * Quitar un accesorio del contrato: el total y el plan bajan lo que costaba y,
+ * si es de existencia contada, la pieza regresa al inventario. No se puede si
+ * el total quedaría debajo de lo ya pagado (primero se cancela un abono). El
+ * vestido nunca se quita así.
  */
-app.post('/:folio/notes', async (c) => {
+app.post('/:folio/accessories/:lineId{[0-9]+}/remove', async (c) => {
   const s = c.get('session')
   const contract = await loadContract(c.env.DB, s.store, c.req.param('folio'))
-  const body = await readJson<{ notes?: string }>(c)
-  const notes = String(body.notes ?? '').slice(0, 10_000)
-  if (notes === (contract.notes ?? '')) return c.json({ ok: true, notes })
+  if (!['active', 'paid', 'delivered'].includes(contract.status)) {
+    throw conflict('Sólo se pueden quitar accesorios de un contrato ya firmado.')
+  }
+  const line = await one<{ id: number; item_id: number | null; description: string; price_cents: number; line_kind: string; added_at: string | null }>(
+    c.env.DB, `SELECT id, item_id, description, price_cents, line_kind, added_at FROM contract_items WHERE id = ? AND contract_id = ?`,
+    Number(c.req.param('lineId')), contract.id)
+  if (!line) throw notFound('Ese renglón no está en este contrato.')
+  if (line.line_kind !== 'accessory') throw badRequest('Sólo se pueden quitar accesorios.')
+
+  const after = contract.total_cents - line.price_cents
+  const paid = await paidCents(c.env.DB, contract.id)
+  if (after < paid) {
+    throw conflict(`Ya pagó ${(paid / 100).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })}: sin este accesorio el total quedaría debajo. Primero cancela un abono.`, 'below_paid')
+  }
+
+  const now = nowIso()
+  const item = line.item_id
+    ? await one<{ quantity: number | null }>(c.env.DB, `SELECT quantity FROM items WHERE id = ?`, line.item_id)
+    : null
   await c.env.DB.batch([
-    stmt(c.env.DB, `UPDATE contracts SET notes = ?, updated_at = ? WHERE id = ?`, notes.trim() ? notes : null, nowIso(), contract.id),
-    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'notes', before: { notes: contract.notes }, after: { notes } }),
+    stmt(c.env.DB, `DELETE FROM contract_items WHERE id = ?`, line.id),
+    stmt(c.env.DB, `UPDATE contracts SET total_cents = total_cents - ?, list_total_cents = MAX(0, list_total_cents - ?), updated_at = ? WHERE id = ?`,
+      line.price_cents, line.price_cents, now, contract.id),
+    ...(await shiftScheduleStmts(c.env.DB, contract.id, -line.price_cents)),
+    ...(item && item.quantity !== null && line.item_id
+      ? [stmt(c.env.DB, `UPDATE items SET quantity = quantity + 1, updated_at = ? WHERE id = ?`, now, line.item_id)]
+      : []),
+    auditStmt(c.env.DB, {
+      session: s, entity: 'contract', entityId: contract.id, action: 'accessory_removed',
+      after: { description: line.description, price_cents: line.price_cents, added_later: line.added_at ? 1 : 0 },
+    }),
   ])
-  return c.json({ ok: true, notes })
+  await recalculate(c.env.DB, contract.id)
+  return c.json({ ok: true, total_cents: after })
+})
+
+/**
+ * Un comentario: se escribe y se guarda, y queda en el historial de la ficha.
+ * No se edita ni se borra (POST, también para las vendedoras).
+ */
+app.post('/:folio/comments', async (c) => {
+  const s = c.get('session')
+  const contract = await loadContract(c.env.DB, s.store, c.req.param('folio'))
+  const body = await readJson<{ body?: string }>(c)
+  const text = String(body.body ?? '').trim().slice(0, 4000)
+  if (!text) throw badRequest('Escribe el comentario.')
+  await c.env.DB.batch([
+    stmt(c.env.DB, `INSERT INTO contract_comments (contract_id, store_id, body, created_by) VALUES (?,?,?,?)`, contract.id, s.store, text, s.userId),
+    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'comment', after: { body: text } }),
+  ])
+  return c.json({ timeline: await contractTimeline(c.env.DB, contract) }, 201)
 })
 
 /** Datos ya armados para las dos hojas: medidas y contrato. */

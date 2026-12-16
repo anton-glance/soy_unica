@@ -125,6 +125,7 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
   const paymentsByContract = groupBy(t('payments'), (p) => id(p.contract_id))
   const linesByContract = groupBy(t('contract_items'), (l) => id(l.contract_id))
   const adjByContract = groupBy(t('contract_adjustments'), (a) => id(a.contract_id))
+  const commentsByContract = groupBy(t('contract_comments'), (x) => id(x.contract_id))
   const pointsByCustomer = groupBy(t('customer_points'), (p) => id(p.customer_id))
   const contractsByCustomer = groupBy(t('contracts'), (c) => id(c.customer_id))
   const filesByPayment = groupBy(t('payment_files'), (pf) => id(pf.payment_id))
@@ -224,7 +225,7 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
               money(c.total_cents), money(paid), money(n(c.total_cents) - paid),
               lines.filter((l) => l.line_kind === 'dress').map((l) => s(l.description)).join(', '),
               lines.filter((l) => l.line_kind === 'accessory').map((l) => s(l.description)).join(', '),
-              s(c.notes), yesNo(c.imported),
+              (commentsByContract.get(cid) ?? []).map((x) => s(x.body)).join(' | '), yesNo(c.imported),
               contractFolder({ id: n(c.id), folio: s(c.folio), customer_name: customerName(c.customer_id) }),
               datetime(c.created_at),
             ],
@@ -245,6 +246,13 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
         rows: t('installments').filter((i) => s(contracts.get(id(i.contract_id))?.store_id) === store).map((i) => [
           id(i.id), id(i.contract_id), s(contracts.get(id(i.contract_id))?.folio), n(i.seq), date(i.due_date),
           i.due_type === 'on_pickup' ? 'Sí' : '', money(i.amount_cents),
+        ]),
+      },
+      {
+        name: 'Comentarios',
+        columns: ['Comentario ID', 'Fecha', 'Contrato ID', 'Folio', 'Comentario', 'Escribió'],
+        rows: t('contract_comments').filter(mine).map((x) => [
+          id(x.id), datetime(x.created_at), id(x.contract_id), s(contracts.get(id(x.contract_id))?.folio), s(x.body), users.get(id(x.created_by)) ?? '',
         ]),
       },
       {
@@ -352,8 +360,9 @@ MTY/ y CDMX/  — una carpeta por sucursal, con lo mismo adentro:
                     con su motivo) y «Citas» (cada visita al kiosco).
   Ventas.xlsx       Un renglón por contrato: total, pagado, saldo, plan,
                     comentarios. «Todo» + una hoja por mes de firma. También
-                    «Renglones» (vestido y accesorios), «Plan de pagos» y
-                    «Ajustes de valor» (cada cambio de total con su motivo).
+                    «Renglones» (vestido y accesorios), «Plan de pagos»,
+                    «Comentarios» y «Ajustes de valor» (cada cambio de total
+                    con su motivo).
   Pagos.xlsx        Cada abono, también los cancelados (con su motivo).
                     «Todo» + una hoja por mes. La última columna dice dónde está
                     la foto del comprobante.

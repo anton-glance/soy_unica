@@ -13,7 +13,7 @@ import { Screen } from '../components/Screen'
 import { GownArt } from '../components/GownArt'
 import { SESSION_KEY, LOST_REASONS } from './SalesSession'
 import { STAGE_LABEL } from './Tiles'
-import { ContractAdjust, ContractNotes, PointsPanel, type Adjustment } from './ClientExtras'
+import { ContractAdjust, ContractLog, PointsPanel, type Adjustment, type TimelineEntry } from './ClientExtras'
 
 const LOST_LABEL: Record<string, string> = Object.fromEntries(LOST_REASONS.map((r) => [r.value, r.label]))
 
@@ -215,6 +215,7 @@ interface Detail {
   late_fee: { months_overdue: number; lose_discount_cents: number; monthly_fee_cents: number } | null
   adjustments: Adjustment[]
   points_balance: number
+  timeline: TimelineEntry[]
 }
 
 const METHOD_LABEL: Record<string, string> = { cash: 'Efectivo', transfer: 'Transferencia', points: 'Puntos' }
@@ -226,6 +227,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [addingAccessory, setAddingAccessory] = useState(false)
+  const [removing, setRemoving] = useState<{ id: number; description: string; price_cents: number } | null>(null)
 
   const [amount, setAmount] = useState('')
   const [amountFocused, setAmountFocused] = useState(false)
@@ -248,15 +250,9 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
 
   useEffect(() => { void load() }, [load])
 
+  // «Monto recibido» empieza en blanco: lo teclea quien cobra. Sólo la fecha
+  // viene llena (hoy).
   const next = detail?.ledger.next_due ?? null
-  // Por id y monto, no por el objeto: cada recarga (subir un documento, por
-  // ejemplo) trae un objeto nuevo y borraba el monto que la vendedora ya
-  // había tecleado.
-  const nextKey = next ? `${next.id}:${next.remaining_cents}` : ''
-  useEffect(() => {
-    const [, remaining] = nextKey.split(':')
-    setAmount(remaining ? String(Number(remaining) / 100) : '')
-  }, [nextKey])
 
   if (error) {
     return <Screen title="Clientes" onBack={onBack} backLabel="Regresar a la búsqueda"><div className="wrap"><p className="err">{error}</p></div></Screen>
@@ -278,6 +274,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
     : null
   const canPay = !settled && cents > 0 && (method === 'points' ? pointsProblem === null : fileIds.length > 0)
 
+  const signed = ['active', 'paid', 'delivered'].includes(detail.contract.status)
   const docOf = (kind: string) => detail.documents.find((d) => d.kind === kind)
   const receipts = detail.documents.filter((d) => d.kind === 'receipt')
 
@@ -324,7 +321,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
             window.setTimeout(() => setToast(null), 5000)
           }}
         >
-          Registrar pago de {money(cents)}
+          {cents > 0 ? `Registrar pago de ${money(cents)}` : 'Registrar pago'}
         </ActionButton>
       )}
     >
@@ -342,13 +339,18 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
           <div className="inv-head" style={{ marginBottom: 'var(--space-6)' }}>
             <h3 style={{ margin: 0 }}>Lo que se llevó</h3>
             {/* Sólo accesorios: el vestido siempre necesita sesión y medidas. */}
-            <button type="button" className="btn-quiet" onClick={() => setAddingAccessory(true)}>Agregar</button>
+            {signed && <button type="button" className="btn-quiet" onClick={() => setAddingAccessory(true)}>Agregar</button>}
           </div>
           <div className="hist">
             {detail.lines.map((line) => (
               <div key={line.id}>
                 <span>{line.description}{line.added_at && <span className="muted"> · agregado {dateMX(line.added_at.slice(0, 10))}</span>}</span>
-                <span className="mono">{money(line.price_cents)}</span>
+                <span className="row row--tight">
+                  <span className="mono">{money(line.price_cents)}</span>
+                  {line.line_kind === 'accessory' && signed && (
+                    <button type="button" className="btn-link btn-link--small" onClick={() => setRemoving(line)}>Quitar</button>
+                  )}
+                </span>
               </div>
             ))}
             {detail.lines.length === 0 && <p className="muted">Sin renglones registrados.</p>}
@@ -356,12 +358,11 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
           <p className="big-figure">
             Total: <span className="mono">{money(detail.ledger.total_cents)}</span>
           </p>
-          {['active', 'paid', 'delivered'].includes(detail.contract.status) && (
+          {signed && (
             <ContractAdjust
               folio={detail.contract.folio}
               total={detail.ledger.total_cents}
               paid={detail.ledger.paid_cents}
-              adjustments={detail.adjustments}
               onDone={async (message) => {
                 await load()
                 setToast(message)
@@ -370,6 +371,8 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
             />
           )}
         </div>
+
+        {detail.customer && <PointsPanel key={`${detail.customer.id}:${detail.points_balance}`} customerId={detail.customer.id} onChange={setPoints} />}
 
         <div className="panel">
           <h3 style={{ marginBottom: 'var(--space-6)' }}>Plan de pago{detail.contract.plan_name ? ` · ${detail.contract.plan_name}` : ''}</h3>
@@ -522,10 +525,6 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
           </div>
         </div>
 
-        {detail.customer && <PointsPanel key={`${detail.customer.id}:${detail.points_balance}`} customerId={detail.customer.id} onChange={setPoints} />}
-
-        <ContractNotes folio={detail.contract.folio} notes={detail.contract.notes} />
-
         <div className="panel">
           <h3 style={{ marginBottom: 'var(--space-8)' }}>Documentos</h3>
           <div className="docs">
@@ -548,12 +547,46 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
             })}
           </div>
         </div>
+
+        <ContractLog folio={detail.contract.folio} timeline={detail.timeline} />
       </div>
       {toast && <div className="toast">{toast}</div>}
+
+      {removing && (
+        <Dialog
+          title="Quitar accesorio"
+          onCancel={() => setRemoving(null)}
+          closeLabel="Cancelar"
+          narrow
+          actions={
+            <>
+              <button type="button" className="btn-quiet" onClick={() => setRemoving(null)}>Cancelar</button>
+              <ActionButton
+                done="Quitado"
+                onAction={async () => {
+                  await post(`/contracts/${encodeURIComponent(detail.contract.folio)}/accessories/${removing.id}/remove`)
+                  setRemoving(null)
+                  await load()
+                  setToast('Accesorio quitado. Se restó del total.')
+                  window.setTimeout(() => setToast(null), 4000)
+                }}
+              >
+                Quitar
+              </ActionButton>
+            </>
+          }
+        >
+          <p>
+            ¿Quitar <b>{removing.description}</b> del contrato? El total pasa de <b className="mono">{money(detail.ledger.total_cents)}</b> a{' '}
+            <b className="mono">{money(detail.ledger.total_cents - removing.price_cents)}</b> y la pieza regresa al inventario.
+          </p>
+        </Dialog>
+      )}
 
       {addingAccessory && (
         <AddAccessory
           folio={detail.contract.folio}
+          total={detail.ledger.total_cents}
           onClose={() => setAddingAccessory(false)}
           onAdded={async () => {
             setAddingAccessory(false)
@@ -577,11 +610,12 @@ const ACCESSORY_KINDS: [string, string][] = [['', 'Todos'], ['mantilla', 'Mantil
  * falta. «Accesorio» es cualquier tipo que no sea vestido: el servidor los
  * entrega todos con `kind=accessories` y aquí se filtran por tipo.
  */
-function AddAccessory({ folio, onClose, onAdded }: { folio: string; onClose: () => void; onAdded: () => Promise<void> }) {
+function AddAccessory({ folio, total, onClose, onAdded }: { folio: string; total: number; onClose: () => void; onAdded: () => Promise<void> }) {
   const [items, setItems] = useState<AccessoryItem[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [kind, setKind] = useState('')
   const [q, setQ] = useState('')
+  const [confirming, setConfirming] = useState<AccessoryItem | null>(null)
 
   useEffect(() => {
     void get<{ items: AccessoryItem[] }>('/items?kind=accessories&status=available')
@@ -627,18 +661,46 @@ function AddAccessory({ folio, onClose, onAdded }: { folio: string; onClose: () 
               <span className="name">{a.name}</span>
               <span className="brand">{a.code}</span>
               <span className="price">{money(a.price_cents)}</span>
-              <ActionButton
-                className="btn-quiet"
-                done="Agregado"
+              <button
+                type="button" className="btn-quiet"
                 disabled={a.price_cents <= 0 || a.needs_review === 1}
-                onAction={async () => { await post(`/contracts/${encodeURIComponent(folio)}/accessories`, { item_id: a.id }); await onAdded() }}
+                onClick={() => setConfirming(a)}
               >
                 Agregar
-              </ActionButton>
+              </button>
             </span>
           </div>
         ))}
       </div>
+
+      {confirming && (
+        <Dialog
+          title="Agregar accesorio"
+          onCancel={() => setConfirming(null)}
+          closeLabel="Cancelar"
+          narrow
+          actions={
+            <>
+              <button type="button" className="btn-quiet" onClick={() => setConfirming(null)}>Cancelar</button>
+              <ActionButton
+                done="Agregado"
+                onAction={async () => {
+                  await post(`/contracts/${encodeURIComponent(folio)}/accessories`, { item_id: confirming.id })
+                  setConfirming(null)
+                  await onAdded()
+                }}
+              >
+                Agregar
+              </ActionButton>
+            </>
+          }
+        >
+          <p>
+            ¿Agregar <b>{confirming.name} ({confirming.code})</b> por <b className="mono">{money(confirming.price_cents)}</b>? El total del
+            contrato pasa de <b className="mono">{money(total)}</b> a <b className="mono">{money(total + confirming.price_cents)}</b>.
+          </p>
+        </Dialog>
+      )}
     </Dialog>
   )
 }

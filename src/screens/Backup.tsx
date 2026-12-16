@@ -59,7 +59,11 @@ function DownloadAll() {
     try {
       const { blob, name, missing } = await downloadAll(setProgress, controller.signal)
       saveBlob(blob, name)
-      setDone(`Listo: ${name} (${mb(blob.size)}).${missing.length ? ` ${missing.length} fotos ya no estaban guardadas; vienen listadas en «FOTOS QUE FALTAN.txt».` : ''} Si no se guardó, vuelve a tocar «Descargar todo»: ya no baja nada de nuevo.`)
+      // Las copias guardadas en la tableta sólo sirven para reanudar una
+      // descarga cortada: terminada ésta, se borran solas (el ZIP ya las trae).
+      // Se espera a que el navegador termine de leerlas para guardar el ZIP.
+      window.setTimeout(() => { void clearPhotoCache().then(() => setCached(0)) }, 120_000)
+      setDone(`Listo: ${name} (${mb(blob.size)}).${missing.length ? ` ${missing.length} fotos ya no estaban guardadas; vienen listadas en «FOTOS QUE FALTAN.txt».` : ''}`)
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') setError('En pausa. Lo ya descargado se conserva en esta tableta.')
       else setError(err instanceof ExportError || err instanceof Error ? err.message : 'Algo falló. Toca «Continuar».')
@@ -72,11 +76,9 @@ function DownloadAll() {
 
   return (
     <div className="subpanel subpanel--first">
-      <h4>Descargar todo</h4>
       <p className="muted">
-        Toda la información de las dos sucursales en un solo archivo ZIP: inventario, clientas, ventas, pagos y gastos en
-        Excel (todo junto y por mes), y todas las fotos ordenadas en carpetas por vestido, por clienta y por mes. Trae un
-        LEEME que explica cada carpeta. Con este archivo se puede seguir trabajando en Excel o pasar todo a otro sistema.
+        Descarga toda la información de las dos sucursales en un archivo ZIP: inventario, clientas, ventas, pagos y gastos
+        en Excel, con todas las fotos ordenadas en carpetas.
       </p>
       {cached > 0 && !running && !done && (
         <p className="hint">Hay {cached.toLocaleString('es-MX')} fotos ya descargadas en esta tableta de un intento anterior: se continúa desde ahí.</p>
@@ -103,13 +105,7 @@ function DownloadAll() {
             {error || (cached > 0 && !done) ? 'Continuar la descarga' : 'Descargar todo'}
           </button>
         )}
-        {!running && cached > 0 && (
-          <button type="button" className="btn-quiet" onClick={async () => { await clearPhotoCache(); setCached(0); setProgress(null); setDone(null); setError(null) }}>
-            Liberar espacio de la tableta
-          </button>
-        )}
       </div>
-      <p className="hint">Si la descarga se corta (señal, pantalla apagada, pestaña cerrada), vuelve a esta pantalla y toca «Continuar»: no empieza de cero.</p>
     </div>
   )
 }
