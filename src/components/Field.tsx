@@ -13,7 +13,7 @@ export function Field({ label, hint, error, marked, invalid, children }: {
     <div className={`field${marked ? ' field--falta' : ''}${invalid ? ' field--invalid' : ''}`}>
       <label htmlFor={id}>{label}{marked && <span className="falta">falta</span>}{invalid && <span className="falta falta--invalid">obligatorio</span>}</label>
       {children(id)}
-      {hint && <p className="err" style={{ color: 'var(--ink-faint)' }}>{hint}</p>}
+      {hint && <p className="hint">{hint}</p>}
       {error && <p className="err" role="alert">{error}</p>}
     </div>
   )

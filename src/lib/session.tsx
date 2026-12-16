@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { clearCache, get, post } from './api'
+import { clearCache, get, onSessionExpired, post } from './api'
 import { navigate } from './router'
 
 export interface Me {
@@ -56,6 +56,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (reason) sessionStorage.setItem('su:entryNotice', reason)
     navigate('/', true)
   }, [logout])
+
+  // Cualquier 401 de una sesión vencida, venga de la pantalla que venga.
+  useEffect(() => {
+    let leaving = false
+    onSessionExpired((message) => {
+      if (leaving) return
+      leaving = true
+      void signOutToEntry(message).finally(() => { leaving = false })
+    })
+    return () => onSessionExpired(null)
+  }, [signOutToEntry])
 
   const value = useMemo(
     () => ({ me, loading, refresh, logout, signOutToEntry }),

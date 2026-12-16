@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { get, post } from '../lib/api'
 import { dateMX, money, parseMoney, weekdayMX } from '../lib/format'
 import { useNavigate } from '../lib/router'
+import { todayLocal } from '../lib/period'
 import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
 import { Field } from '../components/Field'
@@ -20,21 +21,30 @@ export function Expenses() {
   const [categories, setCategories] = useState<{ id: number; name: string }[]>([])
   const [week, setWeek] = useState<Week | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   const [fileId, setFileId] = useState<string | null>(null)
   const [amount, setAmount] = useState('')
-  const [spentAt, setSpentAt] = useState(() => new Date().toISOString().slice(0, 10))
+  const [spentAt, setSpentAt] = useState(() => todayLocal())
   const [category, setCategory] = useState<string | null>(null)
   const [vendor, setVendor] = useState('')
   const [note, setNote] = useState('')
 
+  // Un fallo al cargar se dice en pantalla: antes el botón se quedaba apagado
+  // sin categorías y sin decir por qué. Tampoco se lanza, para que un fallo al
+  // recargar después de guardar no parezca que el gasto no se guardó.
   const load = useCallback(async () => {
-    const [cats, list] = await Promise.all([
-      get<{ categories: { id: number; name: string }[] }>('/expenses/categories'),
-      get<Week>('/expenses'),
-    ])
-    setCategories(cats.data.categories)
-    setWeek(list.data)
+    try {
+      const [cats, list] = await Promise.all([
+        get<{ categories: { id: number; name: string }[] }>('/expenses/categories'),
+        get<Week>('/expenses'),
+      ])
+      setCategories(cats.data.categories)
+      setWeek(list.data)
+      setLoadError(null)
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'No se pudo cargar. Vuelve a intentar.')
+    }
   }, [])
 
   useEffect(() => { void load() }, [load])
@@ -43,6 +53,7 @@ export function Expenses() {
     <Screen title="Registrar gasto" onBack={() => navigate('/')} backLabel="Regresar al inicio">
       <div className="wrap">
         <p className="lede">Primero la foto del comprobante, luego el monto y el motivo. Tres toques y listo.</p>
+        {loadError && <p className="err" role="alert">{loadError}</p>}
 
         <div className="panel">
           {/* La foto va primero: es la evidencia y evita el gasto sin comprobante. */}

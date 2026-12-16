@@ -13,6 +13,7 @@ import { csvResponse, toCsv } from '../lib/csv'
 const app = new Hono<AppEnv>()
 
 export type ItemKind = 'dress' | 'mantilla' | 'tiara' | 'cinto' | 'otros'
+const KINDS: ItemKind[] = ['dress', 'mantilla', 'tiara', 'cinto', 'otros']
 
 export interface ItemRow {
   id: number
@@ -139,7 +140,15 @@ app.get('/', async (c) => {
     const like = `%${q}%`
     sharedArgs.push(like, like, like, like)
   }
-  if (kind) { shared.push('kind = ?'); sharedArgs.push(kind) }
+  // «accessories» = todo lo que no es vestido: mantillas, tiaras, cintos y
+  // otros. Un tipo que no existe se rechaza en lugar de regresar una lista
+  // vacía —así fue como «Agregar accesorio» se quedó vacío sin que nadie lo
+  // notara cuando `accessory` dejó de ser un tipo.
+  if (kind === 'accessories') shared.push("kind <> 'dress'")
+  else if (kind) {
+    if (!KINDS.includes(kind as ItemKind)) throw badRequest(`«${kind}» no es un tipo válido.`)
+    shared.push('kind = ?'); sharedArgs.push(kind)
+  }
   if (acquisition) { shared.push('acquisition = ?'); sharedArgs.push(acquisition) }
   if (condition) { shared.push('condition = ?'); sharedArgs.push(condition) }
   if (s.role !== 'owner') shared.push("status <> 'sold'")
@@ -156,6 +165,8 @@ app.get('/', async (c) => {
   const columns: Record<string, string> = {
     code: 'code', name: 'name', kind: 'kind', brand: 'brand', price: 'price_cents',
     status: 'status', size: 'size', intake: 'intake_date', modified: 'modified_at', quantity: 'quantity',
+    // La columna «Fotos» se ordena por cuántas trae; antes caía en código.
+    photo: '(SELECT COUNT(*) FROM item_photos p WHERE p.item_id = items.id)',
   }
   const orderBy = columns[sort] ?? 'code'
   const dir = c.req.query('dir') === 'desc' ? 'DESC' : 'ASC'
@@ -283,7 +294,6 @@ interface ItemInput {
   location?: string; notes?: string; intake_date?: string
 }
 
-const KINDS: ItemKind[] = ['dress', 'mantilla', 'tiara', 'cinto', 'otros']
 const ACQ = ['unidad', 'pedido']
 const CONDITIONS = ['nuevo', 'muestra', 'exhibicion', 'liquidacion']
 

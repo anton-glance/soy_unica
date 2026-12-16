@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { Kiosk } from './helpers/client'
 
 /**
- * Cerrar una sesión pide sólo el NIP: ya no se pregunta cómo terminó. Sin
+ * Cerrar una sesión ya no pide NIP: ya no se pregunta cómo terminó. Sin
  * contrato firmado cuenta como «no se vendió», sin motivo. La única excepción
  * que sigue siendo obligatoria es confirmar que se destruyeron las hojas de
  * medidas impresas.
@@ -17,7 +17,7 @@ beforeAll(async () => {
 interface Row { outcome: string | null; reason: string | null; closed_at: string | null; stage: string }
 const row = async (id: number) => (await tablet.get<{ session: Row }>(`/api/sessions/${id}`)).session
 
-describe('cierre sólo con NIP', () => {
+describe('cierre sin NIP', () => {
   it('cierra sin resultado ni motivo y queda como no vendida', async () => {
     const id = (await tablet.post<{ id: number }>('/api/sessions', { device_label: 'solo nip' })).id
     await tablet.post(`/api/sessions/${id}/close`, { pin: '1111' })
@@ -29,12 +29,14 @@ describe('cierre sólo con NIP', () => {
     expect(after.reason).toBeNull()
   })
 
-  it('un NIP equivocado no cierra', async () => {
-    const id = (await tablet.post<{ id: number }>('/api/sessions', { device_label: 'nip malo' })).id
-    const refusal = await tablet.refusal(`/api/sessions/${id}/close`, { pin: '9999' })
-    expect(refusal.status).toBeGreaterThanOrEqual(400)
-    expect((await row(id)).closed_at).toBeNull()
-    await tablet.post(`/api/sessions/${id}/close`, { pin: '1111' })
+  it('cerrar ya no pide NIP: sin NIP, o con uno cualquiera, cierra igual', async () => {
+    const sinNip = (await tablet.post<{ id: number }>('/api/sessions', { device_label: 'sin nip' })).id
+    await tablet.post(`/api/sessions/${sinNip}/close`, {})
+    expect((await row(sinNip)).closed_at).not.toBeNull()
+
+    const otroNip = (await tablet.post<{ id: number }>('/api/sessions', { device_label: 'nip cualquiera' })).id
+    await tablet.post(`/api/sessions/${otroNip}/close`, { pin: '9999' })
+    expect((await row(otroNip)).closed_at).not.toBeNull()
   })
 
   it('con hojas impresas y sin contrato sigue pidiendo confirmar que se destruyeron', async () => {

@@ -166,7 +166,7 @@ export function Tiles() {
       )}
 
       {/*
-        El mismo NIP + motivo de siempre, sin botón propio (trigger nulo):
+        La misma confirmación de cierre, sin botón propio (trigger nulo):
         aquí lo dispara el «Cerrarla» de arriba. La lista de sesiones sigue
         montada debajo — si la vendedora cancela a media pregunta, vuelve a
         verse tal como la dejó, sin quedar varada en una pantalla en blanco.
@@ -177,6 +177,9 @@ export function Tiles() {
           ref={closeRef}
           sessionId={closingId}
           trigger={() => null}
+          // Al cancelar se suelta `closingId`: si no, tocar «Cerrarla» otra vez
+          // en la misma sesión no cambiaba nada y la pregunta nunca reaparecía.
+          onCancel={() => setClosingId(null)}
           onClosed={() => { setClosingId(null); setOpenSessions(null); navigate('/sesion') }}
         />
       )}

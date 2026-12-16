@@ -16,6 +16,7 @@ import maintenance from './routes/maintenance'
 import search from './routes/search'
 import clients from './routes/clients'
 import reports from './routes/reports'
+import points from './routes/points'
 import { reapAbandoned } from './lib/reaper'
 
 const app = new Hono<AppEnv>()
@@ -42,6 +43,7 @@ app.route('/api/maintenance', maintenance)
 app.route('/api/search', search)
 app.route('/api/clients', clients)
 app.route('/api/reports', reports)
+app.route('/api/points', points)
 
 app.all('/api/*', (c) => c.json({ error: 'Esa ruta no existe.', code: 'not_found' }, 404))
 

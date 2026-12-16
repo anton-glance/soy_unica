@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { get, post } from '../lib/api'
 import { dateMX, dateTimeMX, formatPhoneMX, money, parseMoney } from '../lib/format'
 import { useSession } from '../lib/session'
+import { todayLocal } from '../lib/period'
 import { useNavigate } from '../lib/router'
 import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
@@ -12,6 +13,7 @@ import { Screen } from '../components/Screen'
 import { GownArt } from '../components/GownArt'
 import { SESSION_KEY, LOST_REASONS } from './SalesSession'
 import { STAGE_LABEL } from './Tiles'
+import { ContractAdjust, ContractNotes, PointsPanel, type Adjustment } from './ClientExtras'
 
 const LOST_LABEL: Record<string, string> = Object.fromEntries(LOST_REASONS.map((r) => [r.value, r.label]))
 
@@ -97,12 +99,16 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    // `stale` descarta la respuesta de una búsqueda vieja que llegue después de
+    // la nueva: si no, una consulta lenta pisaba los resultados de lo último
+    // que se tecleó.
+    let stale = false
     const timer = window.setTimeout(() => {
       void get<{ results: ClientRow[] }>(`/clients?q=${encodeURIComponent(q.trim())}`)
-        .then(({ data }) => { setResults(data.results); setError(null) })
-        .catch((err: Error) => setError(err.message))
+        .then(({ data }) => { if (!stale) { setResults(data.results); setError(null) } })
+        .catch((err: Error) => { if (!stale) setError(err.message) })
     }, 200)
-    return () => window.clearTimeout(timer)
+    return () => { stale = true; window.clearTimeout(timer) }
   }, [q])
 
   const counts = Object.fromEntries(STATUS_ORDER.map((st) => [st, results.filter((r) => clientStatus(r) === st).length])) as Record<ClientStatus, number>
@@ -197,8 +203,8 @@ interface Coverage {
   amount_cents: number; applied_cents: number; remaining_cents: number; status: string
 }
 interface Detail {
-  contract: { id: number; folio: string; status: string; plan_name: string | null; total_cents: number; imported: number }
-  customer: { name: string; apellido: string; phone: string; wedding_date: string | null } | null
+  contract: { id: number; folio: string; status: string; plan_name: string | null; total_cents: number; imported: number; notes: string | null }
+  customer: { id: number; name: string; apellido: string; phone: string; wedding_date: string | null } | null
   item: { id: number; code: string; name: string; status: string; ready_notified_at: string | null } | null
   lines: { id: number; description: string; price_cents: number; line_kind: string; added_at: string | null }[]
   payments: { id: number; paid_at: string; amount_cents: number; method: string; receipt_folio: string | null; voided_at: string | null; void_reason: string | null }[]
@@ -207,7 +213,11 @@ interface Detail {
   seller: { name: string } | null
   hotel: { days_charged: number; amount_cents: number }
   late_fee: { months_overdue: number; lose_discount_cents: number; monthly_fee_cents: number } | null
+  adjustments: Adjustment[]
+  points_balance: number
 }
+
+const METHOD_LABEL: Record<string, string> = { cash: 'Efectivo', transfer: 'Transferencia', points: 'Puntos' }
 
 function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) {
   const { me } = useSession()
@@ -219,8 +229,9 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
 
   const [amount, setAmount] = useState('')
   const [amountFocused, setAmountFocused] = useState(false)
-  const [paidAt, setPaidAt] = useState(() => new Date().toISOString().slice(0, 10))
-  const [method, setMethod] = useState<'cash' | 'transfer'>('cash')
+  const [paidAt, setPaidAt] = useState(() => todayLocal())
+  const [method, setMethod] = useState<'cash' | 'transfer' | 'points'>('cash')
+  const [points, setPoints] = useState<number | null>(null)
   const [receipt, setReceipt] = useState('')
   const [fileIds, setFileIds] = useState<string[]>([])
   const [photoKey, setPhotoKey] = useState(0)
@@ -238,7 +249,14 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
   useEffect(() => { void load() }, [load])
 
   const next = detail?.ledger.next_due ?? null
-  useEffect(() => { setAmount(next ? String(next.remaining_cents / 100) : '') }, [next])
+  // Por id y monto, no por el objeto: cada recarga (subir un documento, por
+  // ejemplo) trae un objeto nuevo y borraba el monto que la vendedora ya
+  // había tecleado.
+  const nextKey = next ? `${next.id}:${next.remaining_cents}` : ''
+  useEffect(() => {
+    const [, remaining] = nextKey.split(':')
+    setAmount(remaining ? String(Number(remaining) / 100) : '')
+  }, [nextKey])
 
   if (error) {
     return <Screen title="Clientes" onBack={onBack} backLabel="Regresar a la búsqueda"><div className="wrap"><p className="err">{error}</p></div></Screen>
@@ -251,7 +269,14 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
   const cents = parseMoney(amount) ?? 0
   const planned = next?.remaining_cents ?? 0
   const settled = !next && detail.ledger.balance_cents <= 0
-  const canPay = !settled && fileIds.length > 0 && cents > 0
+  // Con puntos no hay foto: el comprobante es el movimiento de puntos. Sólo
+  // pesos completos (1 punto = $1) y nunca más de lo que tiene.
+  const pointsBalance = points ?? detail.points_balance
+  const pointsProblem = method !== 'points' ? null
+    : cents % 100 !== 0 ? 'Con puntos sólo se pagan pesos completos.'
+    : cents / 100 > pointsBalance ? `Tiene ${pointsBalance} puntos: alcanza para ${money(pointsBalance * 100)}.`
+    : null
+  const canPay = !settled && cents > 0 && (method === 'points' ? pointsProblem === null : fileIds.length > 0)
 
   const docOf = (kind: string) => detail.documents.find((d) => d.kind === kind)
   const receipts = detail.documents.filter((d) => d.kind === 'receipt')
@@ -288,6 +313,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
             setFileIds([])
             setReceipt('')
             setPhotoKey((k) => k + 1)
+            if (method === 'points') { setPoints(pointsBalance - cents / 100); setMethod('cash') }
             const left = detail.ledger.balance_cents - cents
             await load()
             setToast(
@@ -327,9 +353,22 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
             ))}
             {detail.lines.length === 0 && <p className="muted">Sin renglones registrados.</p>}
           </div>
-          <p style={{ margin: 'var(--space-8) 0 0', fontSize: 'var(--text-h2)', fontFamily: 'var(--font-display)' }}>
+          <p className="big-figure">
             Total: <span className="mono">{money(detail.ledger.total_cents)}</span>
           </p>
+          {['active', 'paid', 'delivered'].includes(detail.contract.status) && (
+            <ContractAdjust
+              folio={detail.contract.folio}
+              total={detail.ledger.total_cents}
+              paid={detail.ledger.paid_cents}
+              adjustments={detail.adjustments}
+              onDone={async (message) => {
+                await load()
+                setToast(message)
+                window.setTimeout(() => setToast(null), 5000)
+              }}
+            />
+          )}
         </div>
 
         <div className="panel">
@@ -361,7 +400,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
             </tbody>
           </table>
 
-          <p style={{ margin: 'var(--space-8) 0 0', fontSize: 'var(--text-h2)', fontFamily: 'var(--font-display)' }}>
+          <p className="big-figure">
             Saldo: <span className="mono">{money(detail.ledger.balance_cents)}</span>
           </p>
 
@@ -415,15 +454,21 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
             <div className="two">
               <Field label="Forma de pago">
                 {(id) => (
-                  <select id={id} value={method} onChange={(e) => setMethod(e.target.value as 'cash' | 'transfer')}>
+                  <select id={id} value={method} onChange={(e) => setMethod(e.target.value as 'cash' | 'transfer' | 'points')}>
                     <option value="cash">Efectivo</option>
                     <option value="transfer">Transferencia</option>
+                    <option value="points" disabled={pointsBalance <= 0}>Puntos ({pointsBalance.toLocaleString('es-MX')} disponibles)</option>
                   </select>
                 )}
               </Field>
               <Field label="Folio de la nota">{(id) => <input id={id} type="text" value={receipt} onChange={(e) => setReceipt(e.target.value)} placeholder="A-1842" />}</Field>
             </div>
 
+            {method === 'points' ? (
+              <p className={pointsProblem ? 'state late' : 'state'}>
+                {pointsProblem ?? `Se descuentan ${(cents / 100).toLocaleString('es-MX')} puntos. Quedan ${(pointsBalance - cents / 100).toLocaleString('es-MX')}. No hace falta foto.`}
+              </p>
+            ) : (
             <div className="field">
               <label>Comprobante (obligatorio)</label>
               <PhotoCapture
@@ -433,8 +478,9 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
                 label="Tomar foto de la nota"
                 onUploaded={(id) => setFileIds((ids) => [...ids, id])}
               />
-              {fileIds.length === 0 && <p className="err" style={{ color: 'var(--ink-faint)' }}>Sin foto no se registra el pago.</p>}
+              {fileIds.length === 0 && <p className="hint">Sin foto no se registra el pago.</p>}
             </div>
+            )}
 
             <p className="muted" style={{ fontSize: 'var(--text-label)', margin: 'var(--space-7) 0 0' }}>
               Los pagos no se pueden editar después. Si hay un error, la dueña lo cancela y se registra de nuevo.
@@ -449,7 +495,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
             {detail.payments.map((p) => (
               <div key={p.id} style={{ opacity: p.voided_at ? .5 : 1 }}>
                 <span>
-                  {dateMX(p.paid_at)} · {p.method === 'cash' ? 'Efectivo' : 'Transferencia'}
+                  {dateMX(p.paid_at)} · {METHOD_LABEL[p.method] ?? p.method}
                   {p.receipt_folio && ` · nota ${p.receipt_folio}`}
                   {p.voided_at && <><br /><span className="muted">Cancelado: {p.void_reason}</span></>}
                 </span>
@@ -475,6 +521,10 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
             ))}
           </div>
         </div>
+
+        {detail.customer && <PointsPanel key={`${detail.customer.id}:${detail.points_balance}`} customerId={detail.customer.id} onChange={setPoints} />}
+
+        <ContractNotes folio={detail.contract.folio} notes={detail.contract.notes} />
 
         <div className="panel">
           <h3 style={{ marginBottom: 'var(--space-8)' }}>Documentos</h3>
@@ -517,32 +567,66 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
   )
 }
 
-interface AccessoryItem { id: number; code: string; name: string; price_cents: number; needs_review: number; photos: string[] }
+interface AccessoryItem { id: number; code: string; name: string; kind: string; price_cents: number; needs_review: number; photos: string[] }
 
-/** Item 18: sólo accesorios después de firmado — ni sesión ni medidas hacen falta. */
+/** Los tipos que se pueden agregar después de firmar: todo menos vestidos. */
+const ACCESSORY_KINDS: [string, string][] = [['', 'Todos'], ['mantilla', 'Mantillas'], ['tiara', 'Tiaras'], ['cinto', 'Cintos'], ['otros', 'Otros']]
+
+/**
+ * Item 18: sólo accesorios después de firmado — ni sesión ni medidas hacen
+ * falta. «Accesorio» es cualquier tipo que no sea vestido: el servidor los
+ * entrega todos con `kind=accessories` y aquí se filtran por tipo.
+ */
 function AddAccessory({ folio, onClose, onAdded }: { folio: string; onClose: () => void; onAdded: () => Promise<void> }) {
-  const [items, setItems] = useState<AccessoryItem[]>([])
+  const [items, setItems] = useState<AccessoryItem[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [kind, setKind] = useState('')
+  const [q, setQ] = useState('')
 
   useEffect(() => {
-    void get<{ items: AccessoryItem[] }>('/items?kind=accessory&status=available')
+    void get<{ items: AccessoryItem[] }>('/items?kind=accessories&status=available')
       .then(({ data }) => setItems(data.items))
       .catch((err: Error) => setError(err.message))
   }, [])
+
+  const needle = q.trim().toLowerCase()
+  const shown = (items ?? []).filter((a) =>
+    (!kind || a.kind === kind) &&
+    (!needle || a.code.toLowerCase().includes(needle) || a.name.toLowerCase().includes(needle)))
 
   return (
     <Dialog title="Agregar accesorio" onCancel={onClose} closeLabel="Cerrar" big>
       <p className="lede">Se suma al total del contrato como dinero que debe además de su plan.</p>
       {error && <p className="err">{error}</p>}
-      {items.length === 0 && !error && <p className="muted">No hay accesorios disponibles en esta sucursal.</p>}
+      {items === null && !error && <span className="spinner" aria-hidden="true" />}
+      {items !== null && items.length === 0 && <p className="muted">No hay accesorios disponibles en esta sucursal.</p>}
+      {items !== null && items.length > 0 && (
+        <>
+          <div className="field">
+            <label htmlFor="acc-q">Buscar</label>
+            <input id="acc-q" type="text" value={q} onChange={(e) => setQ(e.target.value)} placeholder="mantilla 039, tiara, cinto" autoComplete="off" />
+          </div>
+          <div className="row row--gap-bottom">
+            {ACCESSORY_KINDS.map(([value, label]) => {
+              const n = value ? items.filter((a) => a.kind === value).length : items.length
+              return (
+                <button key={value} type="button" className="chip chip--sm" aria-pressed={kind === value} onClick={() => setKind(value)}>
+                  {`${label} (${n})`}
+                </button>
+              )
+            })}
+          </div>
+          {shown.length === 0 && <p className="muted">Nada coincide con ese filtro.</p>}
+        </>
+      )}
       <div className="grid grid--tight">
-        {items.map((a) => (
+        {shown.map((a) => (
           <div key={a.id} className="pick-card">
             {a.photos[0] ? <img src={`/api/files/${a.photos[0]}`} alt="" className="art" /> : <GownArt seed={a.id} />}
-            <span className="meta" style={{ display: 'block' }}>
-              <span className="name" style={{ display: 'block' }}>{a.name}</span>
-              <span className="brand" style={{ display: 'block' }}>{a.code}</span>
-              <span className="price" style={{ display: 'block' }}>{money(a.price_cents)}</span>
+            <span className="meta meta--stack">
+              <span className="name">{a.name}</span>
+              <span className="brand">{a.code}</span>
+              <span className="price">{money(a.price_cents)}</span>
               <ActionButton
                 className="btn-quiet"
                 done="Agregado"
@@ -695,6 +779,8 @@ function ClientDetail({ customerId, onBack }: { customerId: number; onBack: () =
             </p>
           </div>
         )}
+
+        <PointsPanel customerId={customerId} />
       </div>
     </Screen>
   )

@@ -833,3 +833,27 @@ label .falta { margin-left: var(--space-4); font-size: var(--text-xs); color: va
 @media (max-width: 820px) {
   .detail, .two, .inv-grid, .f3 { grid-template-columns: 1fr; }
 }
+
+/* Utilidades pequeñas que antes vivían como estilos sueltos en las pantallas. */
+.row--gap-bottom { margin-bottom: var(--space-9); }
+.pick-card .meta--stack > span { display: block; }
+.hint { color: var(--ink-faint); font-size: var(--text-label); margin: var(--space-3) 0 0; }
+.row--top-gap { margin-top: var(--space-9); }
+
+/* Ficha de la clienta: ajuste de valor, puntos y comentarios. */
+.panel__title { margin: 0 0 var(--space-6); }
+.big-figure { margin: var(--space-8) 0 0; font-size: var(--text-h2); font-family: var(--font-display); }
+.subpanel { margin-top: var(--space-10); padding-top: var(--space-9); border-top: 1px solid var(--linen); }
+.subpanel h4 { margin: 0 0 var(--space-6); font-size: var(--text-lg); font-weight: var(--weight-medium); }
+.signed { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-7); }
+.signed .field { flex: 1; min-width: 180px; margin-bottom: 0; }
+.signed__toggle { display: flex; gap: var(--space-3); padding-bottom: var(--space-1); }
+.signed + * { margin-top: var(--space-7); }
+.points-balance { font-size: var(--text-lg); color: var(--ink-soft); }
+.points-balance b { font-weight: var(--weight-medium); color: var(--ink); }
+.feed { margin-top: var(--space-9); font-size: var(--text-md); }
+.feed__row { display: flex; gap: var(--space-7); padding: var(--space-5) 0; border-bottom: 1px solid var(--linen); align-items: baseline; }
+.feed__amount { flex: 0 0 auto; min-width: 7ch; text-align: right; }
+.feed__amount.is-plus { color: var(--sage); }
+.feed__amount.is-minus { color: var(--clay); }
+.feed__text { flex: 1; color: var(--ink-soft); overflow-wrap: anywhere; }

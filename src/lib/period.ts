@@ -32,6 +32,12 @@ export function rangeFor(key: PeriodKey, today: string): [string, string] {
   return [today, today]
 }
 
+/**
+ * La fecha de hoy en el reloj de la tableta, no en UTC: con `toISOString` en
+ * México después de las 6 de la tarde ya era «mañana», y las fechas por
+ * omisión, «Esta semana» y el aviso de fecha futura se corrían un día.
+ */
 export function todayLocal(): string {
-  return new Date().toISOString().slice(0, 10)
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
