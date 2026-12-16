@@ -428,7 +428,7 @@ function PlanRow({ plan, onSaved }: { plan: SettingsData['plans'][number]; onSav
       <div className="f3">
         <Field label="Nombre">{(id) => <input id={id} type="text" value={form.name} onChange={set('name')} />}</Field>
         <Field label="Parcialidades (%)" hint="Separadas por coma, en orden. Deben sumar 100.">
-          {(id) => <input id={id} type="text" value={form.splits} onChange={set('splits')} placeholder="50,25,25" />}
+          {(id) => <input id={id} type="text" value={form.splits} onChange={set('splits')} />}
         </Field>
         <Field label="Meses para liquidar" hint="0 = se liquida al recoger el vestido">
           {(id) => <input id={id} type="text" inputMode="numeric" value={form.max_months} onChange={set('max_months')} />}

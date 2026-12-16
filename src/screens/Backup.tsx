@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { get, post } from '../lib/api'
 import { dateTimeMX } from '../lib/format'
-import { ExportError, cachedPhotoCount, clearPhotoCache, downloadAll, saveBlob, uploadSheetsToDrive, type Progress } from '../lib/exportJob'
+import { ExportError, cachedPhotoCount, clearPhotoCache, downloadAll, saveBlob, savedProgress, uploadSheetsToDrive, type Progress } from '../lib/exportJob'
 
 /**
  * «Respaldo y exportación», en Ajustes, después de Almacenamiento:
@@ -49,7 +49,13 @@ function DownloadAll() {
   const [cached, setCached] = useState(0)
   const abort = useRef<AbortController | null>(null)
 
-  useEffect(() => { void cachedPhotoCount().then(setCached) }, [])
+  // Una descarga que no terminó se ve como tal: su barra, donde se quedó.
+  useEffect(() => {
+    void cachedPhotoCount().then((n) => {
+      setCached(n)
+      if (n > 0) setProgress((p) => p ?? savedProgress())
+    })
+  }, [])
   // Si se sale de la pantalla a media descarga, se pausa (lo bajado se queda).
   useEffect(() => () => abort.current?.abort(), [])
 
@@ -66,8 +72,7 @@ function DownloadAll() {
       window.setTimeout(() => { void clearPhotoCache().then(() => setCached(0)) }, 120_000)
       setDone(`Listo: ${name} (${mb(blob.size)}).${missing.length ? ` ${missing.length} fotos ya no estaban guardadas; vienen listadas en «FOTOS QUE FALTAN.txt».` : ''}`)
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') setError('En pausa. Lo ya descargado se conserva en esta tableta.')
-      else setError(err instanceof ExportError || err instanceof Error ? err.message : 'Algo falló. Toca «Continuar».')
+      if (!(err instanceof DOMException && err.name === 'AbortError')) setError(err instanceof ExportError || err instanceof Error ? err.message : 'Algo falló. Toca «Continuar».')
     } finally {
       setRunning(false)
       abort.current = null
@@ -81,16 +86,12 @@ function DownloadAll() {
         Descarga toda la información de las dos sucursales en un archivo ZIP: inventario, clientas, ventas, pagos y gastos
         en Excel, con todas las fotos ordenadas en carpetas.
       </p>
-      {cached > 0 && !running && !done && (
-        <p className="hint">Hay {cached.toLocaleString('es-MX')} fotos ya descargadas en esta tableta de un intento anterior: se continúa desde ahí.</p>
-      )}
-
-      {running && progress && (
+      {progress && !done && (running || cached > 0) && (
         <div className="progress-block">
           <Bar fraction={progress.fraction} />
           <p className="progress__label">
-            {progress.label}
-            {progress.phase === 'photos' && progress.bytesTotal > 1 && <span className="muted"> · {mb(progress.bytesDone)} de {mb(progress.bytesTotal)}</span>}
+            {running ? progress.label : `En pausa: ${progress.photosDone.toLocaleString('es-MX')} de ${progress.photosTotal.toLocaleString('es-MX')} fotos`}
+            {running && progress.phase === 'photos' && progress.bytesTotal > 1 && <span className="muted"> · {mb(progress.bytesDone)} de {mb(progress.bytesTotal)}</span>}
             <span className="muted"> · {Math.floor(progress.fraction * 100)} %</span>
           </p>
         </div>

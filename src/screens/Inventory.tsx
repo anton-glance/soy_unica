@@ -144,7 +144,7 @@ export function Inventory() {
         <div className="inv-bar">
           <div className="field" style={{ flex: 1, minWidth: 260 }}>
             <label htmlFor="iq">Buscar</label>
-            <input id="iq" type="text" value={q} onChange={(e) => setQ(e.target.value)} placeholder="p139, Madelyn, Lanesta, sirena" autoComplete="off" />
+            <input id="iq" type="text" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
           </div>
           <div className="field" style={{ minWidth: 180 }}>
             <label htmlFor="ikind">Tipo</label>
@@ -429,7 +429,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
                   <Field label="Precio de venta" marked={missing.has('price')}>{(id) => <input id={id} type="text" inputMode="decimal" value={form.price} onChange={set('price')} />}</Field>
                   <Field label="Costo">{(id) => <input id={id} type="text" inputMode="decimal" value={form.cost} onChange={set('cost')} />}</Field>
                   <Field label="Cantidad" marked={missing.has('quantity')} hint="Obligatoria. Cada venta firmada descuenta uno; en cero queda «No disponible».">
-                    {(id) => <input id={id} type="number" inputMode="numeric" min={0} step={1} placeholder="falta" value={form.quantity} onChange={set('quantity')} />}
+                    {(id) => <input id={id} type="number" inputMode="numeric" min={0} step={1} value={form.quantity} onChange={set('quantity')} />}
                   </Field>
                 </div>
                 <div className="f3">
@@ -441,7 +441,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
                   <Field label="Fecha de ingreso">{(id) => <input id={id} type="date" value={form.intake_date} onChange={set('intake_date')} />}</Field>
                 </div>
                 <Field label="Notas">
-                  {(id) => <textarea id={id} value={form.notes} onChange={set('notes')} placeholder="Con quién está, pruebas pendientes, detalles de la tela" />}
+                  {(id) => <textarea id={id} value={form.notes} onChange={set('notes')} />}
                 </Field>
               </>
             ) : (
@@ -454,7 +454,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
                 <Info label="Tipo" value={KIND_LABEL[item.kind]} />
                 <Info label="Precio de venta" value={missing.has('price') ? 'falta' : money(item.price_cents)} />
                 <Field label="Cantidad" marked={missing.has('quantity')} hint="Es lo único que puedes cambiar de un artículo ya guardado.">
-                  {(id) => <input id={id} type="number" inputMode="numeric" min={0} step={1} placeholder="falta" value={form.quantity} onChange={set('quantity')} />}
+                  {(id) => <input id={id} type="number" inputMode="numeric" min={0} step={1} value={form.quantity} onChange={set('quantity')} />}
                 </Field>
                 <Info label="Fecha de ingreso" value={dateMX(item.intake_date)} />
               </div>
@@ -569,8 +569,8 @@ function AddItem({ isOwner, onClose, onAdded }: { isOwner: boolean; onClose: () 
   return (
     <Dialog title="Nuevo artículo" onCancel={onClose} closeLabel="Cerrar sin guardar" full big>
       <div className="f3">
-        <Field label="Modelo" invalid={missingName}>{(id) => <input id={id} type="text" value={form.name} onChange={set('name')} placeholder="Madelyn" />}</Field>
-        <Field label="Marca" invalid={missingBrand}>{(id) => <input id={id} type="text" value={form.brand} onChange={set('brand')} placeholder="Lanesta" />}</Field>
+        <Field label="Modelo" invalid={missingName}>{(id) => <input id={id} type="text" value={form.name} onChange={set('name')} />}</Field>
+        <Field label="Marca" invalid={missingBrand}>{(id) => <input id={id} type="text" value={form.brand} onChange={set('brand')} />}</Field>
         <Field label="Tipo">{(id) => (
           <select id={id} value={form.kind} onChange={set('kind')}>
             <option value="dress">Vestido</option>
@@ -582,13 +582,13 @@ function AddItem({ isOwner, onClose, onAdded }: { isOwner: boolean; onClose: () 
         )}</Field>
       </div>
       <div className="f3">
-        <Field label="Talla">{(id) => <input id={id} type="text" value={form.size} onChange={set('size')} placeholder="M" />}</Field>
-        <Field label="Corte">{(id) => <input id={id} type="text" value={form.cut} onChange={set('cut')} placeholder="Princesa" />}</Field>
-        <Field label="Color">{(id) => <input id={id} type="text" value={form.color} onChange={set('color')} placeholder="Marfil" />}</Field>
+        <Field label="Talla">{(id) => <input id={id} type="text" value={form.size} onChange={set('size')} />}</Field>
+        <Field label="Corte">{(id) => <input id={id} type="text" value={form.cut} onChange={set('cut')} />}</Field>
+        <Field label="Color">{(id) => <input id={id} type="text" value={form.color} onChange={set('color')} />}</Field>
       </div>
       <div className="f3">
         <Field label="Código" hint="Tu nomenclatura: p139, s14, A12, mantilla 039" invalid={missingCode}>
-          {(id) => <input id={id} type="text" value={form.code} onChange={set('code')} placeholder="p139" />}
+          {(id) => <input id={id} type="text" value={form.code} onChange={set('code')} />}
         </Field>
         <Field label="Precio de venta" invalid={missingPrice}>{(id) => <input id={id} type="text" inputMode="decimal" value={form.price} onChange={set('price')} />}</Field>
         {isOwner
@@ -612,7 +612,7 @@ function AddItem({ isOwner, onClose, onAdded }: { isOwner: boolean; onClose: () 
         <PhotoSet photos={photos} primary={primary} onChange={(next, mark) => { setPhotos(next); setPrimary(mark) }} />
       </div>
 
-      <Field label="Notas">{(id) => <textarea id={id} value={form.notes} onChange={set('notes')} placeholder="Con quién está, pruebas pendientes, detalles de la tela" />}</Field>
+      <Field label="Notas">{(id) => <textarea id={id} value={form.notes} onChange={set('notes')} />}</Field>
 
       <div className="row" style={{ marginTop: 'var(--space-2)' }}>
         <ActionButton

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { get, post } from '../lib/api'
+import { ApiError, get, post } from '../lib/api'
 import { dateMX, dateTimeMX, formatPhoneMX, money, parseMoney } from '../lib/format'
 import { useSession } from '../lib/session'
 import { todayLocal } from '../lib/period'
@@ -138,7 +138,7 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
         <div className="inv-bar">
           <div className="field" style={{ flex: 1, minWidth: 260 }}>
             <label htmlFor="cq">Buscar</label>
-            <input id="cq" type="text" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ana, 8112..., MTY-00142" autoComplete="off" autoFocus />
+            <input id="cq" type="text" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" autoFocus />
           </div>
           <a className="btn-quiet" href="/api/clients/export">Exportar CSV</a>
         </div>
@@ -237,6 +237,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
   const [receipt, setReceipt] = useState('')
   const [fileIds, setFileIds] = useState<string[]>([])
   const [photoKey, setPhotoKey] = useState(0)
+  const [photoMissing, setPhotoMissing] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -272,7 +273,8 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
     : cents % 100 !== 0 ? 'Con puntos sólo se pagan pesos completos.'
     : cents / 100 > pointsBalance ? `Tiene ${pointsBalance} puntos: alcanza para ${money(pointsBalance * 100)}.`
     : null
-  const canPay = !settled && cents > 0 && (method === 'points' ? pointsProblem === null : fileIds.length > 0)
+  // El botón aparece en cuanto hay monto; la falta de foto se dice al tocarlo.
+  const canPay = !settled && cents > 0 && (method !== 'points' || pointsProblem === null)
 
   const signed = ['active', 'paid', 'delivered'].includes(detail.contract.status)
   const docOf = (kind: string) => detail.documents.find((d) => d.kind === kind)
@@ -337,7 +339,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
           />
         </div>
 
-        {detail.customer && <PointsPanel key={`${detail.customer.id}:${detail.points_balance}`} customerId={detail.customer.id} onChange={setPoints} />}
+        {detail.customer && <PointsPanel key={`${detail.customer.id}:${detail.points_balance}`} customerId={detail.customer.id} onChange={setPoints} onSaved={load} />}
 
         <div className="panel">
           <h3 style={{ marginBottom: 'var(--space-6)' }}>Plan de pago{detail.contract.plan_name ? ` · ${detail.contract.plan_name}` : ''}</h3>
@@ -429,7 +431,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
                   </select>
                 )}
               </Field>
-              <Field label="Folio de la nota">{(id) => <input id={id} type="text" value={receipt} onChange={(e) => setReceipt(e.target.value)} placeholder="A-1842" />}</Field>
+              <Field label="Folio de la nota">{(id) => <input id={id} type="text" value={receipt} onChange={(e) => setReceipt(e.target.value)} />}</Field>
             </div>
 
             {method === 'points' ? (
@@ -444,17 +446,23 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
                 kind="receipt"
                 contractId={detail.contract.id}
                 label="Tomar foto de la nota"
-                onUploaded={(id) => setFileIds((ids) => [...ids, id])}
+                hideIdleLabel
+                invalid={photoMissing && fileIds.length === 0}
+                onUploaded={(id) => { setFileIds((ids) => [...ids, id]); setPhotoMissing(false) }}
               />
-              {fileIds.length === 0 && <p className="hint">Sin foto no se registra el pago.</p>}
             </div>
             )}
 
-            <div className="panel-actions">
+            {cents > 0 && (
+            <div className="panel-actions panel-actions--stack">
               <ActionButton
                 disabled={!canPay}
                 done="Pago registrado"
                 onAction={async () => {
+                  if (method !== 'points' && fileIds.length === 0) {
+                    setPhotoMissing(true)
+                    throw new ApiError('Falta la foto del comprobante.', 400, 'photo_missing')
+                  }
                   await post('/payments', {
                     folio: detail.contract.folio,
                     amount_cents: cents,
@@ -467,6 +475,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
                   setFileIds([])
                   setReceipt('')
                   setAmount('')
+                  setPhotoMissing(false)
                   setPhotoKey((k) => k + 1)
                   if (method === 'points') { setPoints(pointsBalance - cents / 100); setMethod('cash') }
                   const left = detail.ledger.balance_cents - cents
@@ -479,9 +488,10 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
                   window.setTimeout(() => setToast(null), 5000)
                 }}
               >
-                {cents > 0 ? `Registrar pago de ${money(cents)}` : 'Registrar pago'}
+                {`Registrar pago de ${money(cents)}`}
               </ActionButton>
             </div>
+            )}
           </div>
         )}
 
@@ -500,7 +510,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
                   <span className="mono" style={{ textDecoration: p.voided_at ? 'line-through' : undefined }}>{money(p.amount_cents)}</span>
                   {me?.role === 'owner' && !p.voided_at && (
                     <ActionButton
-                      className="btn-quiet"
+                      className="btn-link btn-link--small"
                       onAction={async () => {
                         const reason = window.prompt('¿Por qué se cancela este abono?')
                         if (!reason?.trim()) return
@@ -632,7 +642,7 @@ function AddAccessory({ folio, total, onClose, onAdded }: { folio: string; total
         <>
           <div className="field">
             <label htmlFor="acc-q">Buscar</label>
-            <input id="acc-q" type="text" value={q} onChange={(e) => setQ(e.target.value)} placeholder="mantilla 039, tiara, cinto" autoComplete="off" />
+            <input id="acc-q" type="text" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
           </div>
           <div className="row row--gap-bottom">
             {ACCESSORY_KINDS.map(([value, label]) => {

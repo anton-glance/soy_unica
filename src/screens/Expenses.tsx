@@ -63,7 +63,7 @@ export function Expenses() {
           </div>
 
           <div className="two">
-            <Field label="Monto">{(id) => <input id={id} type="text" inputMode="decimal" className="money" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />}</Field>
+            <Field label="Monto">{(id) => <input id={id} type="text" inputMode="decimal" className="money" value={amount} onChange={(e) => setAmount(e.target.value)} />}</Field>
             <Field label="Fecha">{(id) => <input id={id} type="date" value={spentAt} onChange={(e) => setSpentAt(e.target.value)} />}</Field>
           </div>
 
@@ -79,8 +79,8 @@ export function Expenses() {
           </fieldset>
 
           <div className="two">
-            <Field label="Pagado a">{(id) => <input id={id} type="text" value={vendor} onChange={(e) => setVendor(e.target.value)} placeholder="Arrendador, Telcel, costurera..." />}</Field>
-            <Field label="Nota">{(id) => <input id={id} type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Renta de octubre" />}</Field>
+            <Field label="Pagado a">{(id) => <input id={id} type="text" value={vendor} onChange={(e) => setVendor(e.target.value)} />}</Field>
+            <Field label="Nota">{(id) => <input id={id} type="text" value={note} onChange={(e) => setNote(e.target.value)} />}</Field>
           </div>
 
           <ActionButton
