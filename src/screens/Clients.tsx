@@ -13,7 +13,7 @@ import { Screen } from '../components/Screen'
 import { GownArt } from '../components/GownArt'
 import { SESSION_KEY, LOST_REASONS } from './SalesSession'
 import { STAGE_LABEL } from './Tiles'
-import { ContractAdjust, ContractLog, PointsPanel, type Adjustment, type TimelineEntry } from './ClientExtras'
+import { ContractLog, ContractTotal, PointsPanel, type Adjustment, type TimelineEntry } from './ClientExtras'
 
 const LOST_LABEL: Record<string, string> = Object.fromEntries(LOST_REASONS.map((r) => [r.value, r.label]))
 
@@ -293,37 +293,6 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
       backLabel="Regresar a la búsqueda"
       onClose={() => navigate('/')}
       closeLabel="Ir al inicio"
-      footer={!settled && (
-        <ActionButton
-          disabled={!canPay}
-          done="Pago registrado"
-          onAction={async () => {
-            await post('/payments', {
-              folio: detail.contract.folio,
-              amount_cents: cents,
-              paid_at: paidAt,
-              method,
-              receipt_folio: receipt || undefined,
-              installment_id: next?.id,
-              file_ids: fileIds,
-            })
-            setFileIds([])
-            setReceipt('')
-            setPhotoKey((k) => k + 1)
-            if (method === 'points') { setPoints(pointsBalance - cents / 100); setMethod('cash') }
-            const left = detail.ledger.balance_cents - cents
-            await load()
-            setToast(
-              left > 0
-                ? `Pago de ${money(cents)} registrado. Saldo ${money(left)}.`
-                : `Pago de ${money(cents)} registrado. Contrato liquidado.`,
-            )
-            window.setTimeout(() => setToast(null), 5000)
-          }}
-        >
-          {cents > 0 ? `Registrar pago de ${money(cents)}` : 'Registrar pago'}
-        </ActionButton>
-      )}
     >
       <div className="wrap">
         <div className="panel">
@@ -355,21 +324,17 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
             ))}
             {detail.lines.length === 0 && <p className="muted">Sin renglones registrados.</p>}
           </div>
-          <p className="big-figure">
-            Total: <span className="mono">{money(detail.ledger.total_cents)}</span>
-          </p>
-          {signed && (
-            <ContractAdjust
-              folio={detail.contract.folio}
-              total={detail.ledger.total_cents}
-              paid={detail.ledger.paid_cents}
-              onDone={async (message) => {
-                await load()
-                setToast(message)
-                window.setTimeout(() => setToast(null), 5000)
-              }}
-            />
-          )}
+          <ContractTotal
+            folio={detail.contract.folio}
+            total={detail.ledger.total_cents}
+            paid={detail.ledger.paid_cents}
+            canAdjust={signed}
+            onDone={async (message) => {
+              await load()
+              setToast(message)
+              window.setTimeout(() => setToast(null), 5000)
+            }}
+          />
         </div>
 
         {detail.customer && <PointsPanel key={`${detail.customer.id}:${detail.points_balance}`} customerId={detail.customer.id} onChange={setPoints} />}
@@ -408,7 +373,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
           </p>
 
           {detail.ledger.overdue.length > 0 && detail.late_fee && me?.role === 'owner' && (
-            <p className="lede" style={{ marginTop: 'var(--space-8)' }}>
+            <p className="note">
               Recargo que permite el contrato: perder el descuento ({money(detail.late_fee.lose_discount_cents)}) o{' '}
               {money(detail.late_fee.monthly_fee_cents)} por {detail.late_fee.months_overdue}{' '}
               {detail.late_fee.months_overdue === 1 ? 'mes' : 'meses'}. Lo aprueba la dueña; no se aplica solo.
@@ -485,9 +450,38 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
             </div>
             )}
 
-            <p className="muted" style={{ fontSize: 'var(--text-label)', margin: 'var(--space-7) 0 0' }}>
-              Los pagos no se pueden editar después. Si hay un error, la dueña lo cancela y se registra de nuevo.
-            </p>
+            <div className="panel-actions">
+              <ActionButton
+                disabled={!canPay}
+                done="Pago registrado"
+                onAction={async () => {
+                  await post('/payments', {
+                    folio: detail.contract.folio,
+                    amount_cents: cents,
+                    paid_at: paidAt,
+                    method,
+                    receipt_folio: receipt || undefined,
+                    installment_id: next?.id,
+                    file_ids: fileIds,
+                  })
+                  setFileIds([])
+                  setReceipt('')
+                  setAmount('')
+                  setPhotoKey((k) => k + 1)
+                  if (method === 'points') { setPoints(pointsBalance - cents / 100); setMethod('cash') }
+                  const left = detail.ledger.balance_cents - cents
+                  await load()
+                  setToast(
+                    left > 0
+                      ? `Pago de ${money(cents)} registrado. Saldo ${money(left)}.`
+                      : `Pago de ${money(cents)} registrado. Contrato liquidado.`,
+                  )
+                  window.setTimeout(() => setToast(null), 5000)
+                }}
+              >
+                {cents > 0 ? `Registrar pago de ${money(cents)}` : 'Registrar pago'}
+              </ActionButton>
+            </div>
           </div>
         )}
 
@@ -842,7 +836,7 @@ function ClientDetail({ customerId, onBack }: { customerId: number; onBack: () =
           </div>
         )}
 
-        <PointsPanel customerId={customerId} />
+        <PointsPanel customerId={customerId} showFeed />
       </div>
     </Screen>
   )

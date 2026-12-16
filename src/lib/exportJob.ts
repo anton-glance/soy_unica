@@ -237,20 +237,25 @@ export function saveBlob(blob: Blob, name: string): void {
  * de «Descargar todo». Se arman aquí y se suben uno por uno al Worker, que los
  * pasa a Drive (las fotos las sube el propio Worker, solas, cada 10 minutos).
  */
+/** El lunes de la semana (AAAA-MM-DD): una carpeta de copia por semana, no por día. */
+function weekOf(at: Date): string {
+  const d = new Date(at.getFullYear(), at.getMonth(), at.getDate() - ((at.getDay() + 6) % 7))
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 export async function uploadSheetsToDrive(onProgress: (label: string, fraction: number) => void, signal?: AbortSignal): Promise<number> {
   const at = new Date()
-  const { tables, files } = await fetchAllData(signal, (label, f) => onProgress(label, 0.4 * f))
-  const built = await buildExport(tables, files, at, (label) => onProgress(`Armando ${label}`, 0.45))
+  const { tables, files } = await fetchAllData(signal, (_label, f) => onProgress('Preparando las hojas…', 0.4 * f))
+  const built = await buildExport(tables, files, at, () => onProgress('Preparando las hojas…', 0.45))
   const outs: OutFile[] = built.files
   for (const [i, out] of outs.entries()) {
-    onProgress(`Subiendo ${out.path}`, 0.5 + 0.5 * (i / outs.length))
-    const res = await fetchRetry(`/gdrive/sheet?path=${encodeURIComponent(out.path)}&week=${encodeURIComponent(exportFolderName(at).slice(-10))}`, signal, undefined, {
+    onProgress(`Subiendo hojas: ${i + 1} de ${outs.length}`, 0.5 + 0.5 * (i / outs.length))
+    const res = await fetchRetry(`/gdrive/sheet?path=${encodeURIComponent(out.path)}&week=${weekOf(at)}`, signal, undefined, {
       method: 'POST', body: out.bytes as BlobPart as BodyInit, headers: { 'Content-Type': 'application/octet-stream' },
     })
     if (!res.ok) throw new ExportError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `No se pudo subir ${out.path}.`)
   }
   const done = await fetchRetry('/gdrive/sheets-done', signal, undefined, { method: 'POST' })
   if (!done.ok) throw new ExportError('No se pudo registrar el respaldo.')
-  onProgress('Listo', 1)
   return outs.length
 }

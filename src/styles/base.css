@@ -751,10 +751,6 @@ label .falta { margin-left: var(--space-4); font-size: var(--text-xs); color: va
 .big-figure { margin: var(--space-8) 0 0; font-size: var(--text-h2); font-family: var(--font-display); }
 .subpanel { margin-top: var(--space-10); padding-top: var(--space-9); border-top: 1px solid var(--linen); }
 .subpanel h4 { margin: 0 0 var(--space-6); font-size: var(--text-lg); font-weight: var(--weight-medium); }
-.signed { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-7); }
-.signed .field { flex: 1; min-width: 180px; margin-bottom: 0; }
-.signed__toggle { display: flex; gap: var(--space-3); padding-bottom: var(--space-1); }
-.signed + * { margin-top: var(--space-7); }
 .points-balance { font-size: var(--text-lg); color: var(--ink-soft); }
 .points-balance b { font-weight: var(--weight-medium); color: var(--ink); }
 .feed { margin-top: var(--space-9); font-size: var(--text-md); }
@@ -777,20 +773,61 @@ a.btn-main, a.btn-quiet { text-decoration: none; }
 .btn-link { background: none; border: 0; color: var(--ink-faint); text-decoration: underline; min-height: var(--tap-quiet); padding: 0 var(--space-6); }
 .btn-link--small { font-size: var(--text-label); }
 .btn-link[disabled] { opacity: .35; }
-.signed + p, .signed ~ .state { margin: var(--space-6) 0 var(--space-7); }
 .subpanel > .row, .subpanel > .state { margin-top: var(--space-7); }
-.panel > .hint + .signed { margin-top: var(--space-8); }
 
 /* Comentarios e historial (pie de la ficha). */
 .row--tight { gap: var(--space-5); align-items: center; flex-wrap: nowrap; }
-.comment-row { display: flex; gap: var(--space-7); align-items: flex-end; flex-wrap: wrap; }
-.comment-row .field { flex: 1; min-width: 240px; margin-bottom: 0; }
-.timeline { list-style: none; margin: var(--space-9) 0 0; padding: 0; }
-.timeline__item { display: grid; grid-template-columns: 11.5rem 1fr; gap: var(--space-7); padding: var(--space-5) 0; border-bottom: 1px solid var(--linen); font-size: var(--text-md); }
-.timeline__meta { color: var(--ink-faint); font-size: var(--text-label); padding-top: 2px; }
+.drive-title { display: flex; align-items: center; gap: var(--space-6); }
+
+/* ── Ficha de la clienta ─────────────────────────────────────────────── */
+/* Título de bloque con algo a la derecha (saldo de puntos, etc.). */
+.panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-7); flex-wrap: wrap; margin-bottom: var(--space-8); }
+.panel-head h3 { margin: 0; }
+/* El botón principal de un bloque: negro y al centro, dentro del bloque. */
+.panel-actions { display: flex; justify-content: center; margin-top: var(--space-10); }
+/* Un párrafo de bloque ocupa todo el ancho del bloque, como los demás. */
+.note { color: var(--ink-soft); margin: var(--space-8) 0 0; }
+.panel .lede { max-width: none; }
+
+/* «Total: $X» con «Ajustar» a la derecha. */
+.total-line { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-7); margin-top: var(--space-8); }
+.total-line .big-figure { margin: 0; }
+
+/* [+ Sumar] [− Restar] [cantidad] [acción] en un renglón; en el teléfono se parte. */
+.signed { display: flex; align-items: center; gap: var(--space-6); flex-wrap: wrap; margin-top: var(--space-8); }
+.signed__toggle { display: flex; gap: var(--space-3); flex: 0 0 auto; }
+.signed__input { flex: 1 1 160px; min-width: 0; }
+.signed > .btn-main { flex: 0 0 auto; }
+.signed ~ .state, .signed ~ .err { margin-top: var(--space-6); }
+.signed + .field { margin-top: var(--space-8); }
+
+/* Comentario nuevo: campo y «Guardar» en un renglón. */
+.comment-row { display: flex; gap: var(--space-7); align-items: center; }
+.comment-row input { flex: 1; min-width: 0; }
+
+/* Historial: una fila por hecho — fecha | quién | qué; sólo el «qué» se parte. */
+.timeline { margin-top: var(--space-9); font-size: var(--text-md); }
+.timeline__row { display: grid; grid-template-columns: max-content minmax(5rem, max-content) 1fr; column-gap: var(--space-9); padding: var(--space-5) 0; border-bottom: 1px solid var(--linen); align-items: baseline; }
+.timeline__when, .timeline__who { color: var(--ink-faint); font-size: var(--text-label); white-space: nowrap; }
 .timeline__text { color: var(--ink-soft); overflow-wrap: anywhere; }
 .timeline__text b { color: var(--ink); font-weight: var(--weight-medium); }
-.timeline__item--comment .timeline__text { color: var(--ink); }
-.timeline__item--payment_void .timeline__text, .timeline__item--accessory_remove .timeline__text { color: var(--clay); }
-@media (max-width: 640px) { .timeline__item { grid-template-columns: 1fr; gap: var(--space-2); } }
-.drive-title { display: flex; align-items: center; gap: var(--space-6); }
+.timeline__row--comment .timeline__text { color: var(--ink); }
+.timeline__row--payment_void .timeline__text, .timeline__row--accessory_remove .timeline__text { color: var(--clay); }
+
+/* El anillo de foco de un campo dentro de un diálogo no se corta en la orilla. */
+.sheet-body { padding: 4px; margin: -4px; }
+
+/* Teléfono: lo que va en renglón se apila. */
+@media (max-width: 600px) {
+  .timeline__row { grid-template-columns: 1fr 1fr; row-gap: var(--space-2); }
+  .timeline__text { grid-column: 1 / -1; }
+  .timeline__who { text-align: right; }
+  .comment-row { flex-wrap: wrap; }
+  .comment-row input { flex-basis: 100%; }
+  .total-line .big-figure { font-size: 24px; }
+  .panel { padding: var(--space-9) var(--space-8); }
+  .docs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); }
+  .sched { font-size: var(--text-sm); }
+  .sched th, .sched td { padding-left: var(--space-2); padding-right: var(--space-2); }
+}
+.muted a, .note a { color: var(--ink-soft); text-decoration: underline; }
