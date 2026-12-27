@@ -3,8 +3,14 @@ import type { Env } from './env'
 import { UNLINKED, deleteIfUnlinked } from './files'
 import { markReview } from '../routes/items'
 
+/** ¿Le toca la limpieza a esta corrida del cron? Una al día: 09:30 UTC, 3:30 a.m. en México. */
+export function isCleanupRun(scheduledTime: number): boolean {
+  const at = new Date(scheduledTime)
+  return at.getUTCHours() === 9 && Math.floor(at.getUTCMinutes() / 10) === 3
+}
+
 /**
- * Limpieza de residuos. La corre el cron cada 10 minutos, en tandas chicas:
+ * Limpieza de residuos. La corre el cron una vez al día, en tandas chicas:
  *
  *   1. Archivos cuya foto ya no existe en el almacenamiento (el respaldo los
  *      encuentra y los marca `archive_ref = 'missing'`; por ejemplo, fotos
