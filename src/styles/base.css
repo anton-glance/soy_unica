@@ -540,6 +540,8 @@ a.doc-card__name::after { content: ''; position: absolute; inset: 0; }
    no algo que se confunda con el resto de las tarjetas en gris. */
 .doc-card--pending { background: var(--clay-soft); border-color: var(--clay); }
 .doc-card--pending .doc-card__status { color: var(--clay); }
+/* Un abono cancelado: su foto se queda, pero apagada. */
+.doc-card--void { background: var(--linen); opacity: .6; }
 .doc-card__name { font-family: var(--font-display); font-size: var(--text-lg); }
 .doc-card__date { color: var(--ink-soft); font-size: var(--text-sm); }
 .doc-card--pending .shot { padding: var(--space-5); }
@@ -605,7 +607,7 @@ a.doc-card__name::after { content: ''; position: absolute; inset: 0; }
 .inv-bar .field { margin: 0; }
 /* El buscador y el tipo miden lo mismo que «Exportar CSV», a su lado. */
 .inv-bar input, .inv-bar select { min-height: var(--tap-quiet); height: var(--tap-quiet); }
-.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-md); background: var(--paper); border: 1px solid var(--tape); border-radius: var(--radius); }
+.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-md); background: var(--paper); border-radius: var(--radius); }
 /*
  * El encabezado de toda tabla se queda pegado bajo la barra fija al bajar. Para
  * que `sticky` funcione la tabla y sus contenedores NO pueden tener `overflow`
@@ -613,8 +615,27 @@ a.doc-card__name::after { content: ''; position: absolute; inset: 0; }
  * redondean a mano — y las pantallas no envuelven la tabla en `overflow-x`).
  */
 .tbl th { position: sticky; top: var(--bar-h); z-index: 5; text-align: left; font-weight: var(--weight-regular); color: var(--ink-soft); padding: var(--space-6) var(--space-5); border-bottom: 1px solid var(--tape); white-space: nowrap; cursor: pointer; user-select: none; background: var(--linen); }
-.tbl th:first-child { border-top-left-radius: var(--radius); }
-.tbl th:last-child { border-top-right-radius: var(--radius); }
+/*
+ * Con el encabezado pegado, los renglones pasan por debajo. La esquina la dibuja
+ * el propio encabezado —el arco, su orilla y el color de la página por fuera—:
+ * una esquina recortada los dejaría ver. La sombra tapa la rendija que queda
+ * entre dos celdas cuando la pantalla redondea a medio pixel.
+ */
+.tbl { --edge: linear-gradient(var(--tape), var(--tape)); }
+.tbl th { background: var(--edge) top / 100% 1px no-repeat, var(--linen); }
+.tbl th:not(:last-child) { box-shadow: 1px 0 0 var(--linen); }
+.tbl th:first-child {
+  background:
+    radial-gradient(circle at 100% 100%, transparent calc(var(--radius) - 1px), var(--tape) calc(var(--radius) - .5px) var(--radius), var(--ivory) calc(var(--radius) + .5px)) 0 0 / var(--radius) var(--radius) no-repeat,
+    var(--edge) var(--radius) 0 / 100% 1px no-repeat, var(--edge) 0 var(--radius) / 1px 100% no-repeat, var(--linen);
+}
+.tbl th:last-child {
+  background:
+    radial-gradient(circle at 0 100%, transparent calc(var(--radius) - 1px), var(--tape) calc(var(--radius) - .5px) var(--radius), var(--ivory) calc(var(--radius) + .5px)) 100% 0 / var(--radius) var(--radius) no-repeat,
+    var(--edge) calc(-1 * var(--radius)) 0 / 100% 1px no-repeat, var(--edge) 100% var(--radius) / 1px 100% no-repeat, var(--linen);
+}
+.tbl td:first-child { border-left: 1px solid var(--tape); }
+.tbl td:last-child { border-right: 1px solid var(--tape); }
 .tbl tbody tr:last-child td:first-child { border-bottom-left-radius: var(--radius); }
 .tbl tbody tr:last-child td:last-child { border-bottom-right-radius: var(--radius); }
 /* Dentro de un diálogo se desplaza `.sheet-body`, no la página: no hay barra fija arriba. */
@@ -623,7 +644,7 @@ a.doc-card__name::after { content: ''; position: absolute; inset: 0; }
 .k-table th { top: calc(var(--bar-h) + var(--space-2) + var(--tap-chip) + var(--space-8)); }
 .tbl th .ar { color: var(--brass); }
 .tbl td { padding: var(--space-7) var(--space-5); border-bottom: 1px solid var(--linen); }
-.tbl tr:last-child td { border-bottom: 0; }
+.tbl tbody tr:last-child td { border-bottom: 1px solid var(--tape); }
 .tbl tbody tr { cursor: pointer; }
 .tbl tbody tr:active { background: var(--linen); }
 .tbl .mono { font-variant-numeric: tabular-nums; color: var(--ink-soft); }
@@ -846,7 +867,7 @@ input:focus::placeholder, textarea:focus::placeholder { color: transparent; }
 .panel-actions--stack { flex-direction: column; align-items: center; }
 
 /* El bote de basura al final de un renglón (sólo la dueña). */
-.tbl td.row-delete { width: 1%; padding-left: var(--space-3); padding-right: var(--space-5); text-align: right; white-space: nowrap; cursor: default; }
+.tbl td.row-delete { padding-left: var(--space-3); padding-right: var(--space-5); text-align: right; white-space: nowrap; cursor: default; }
 .row-delete__btn { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: none; border: 0; color: var(--ink-faint); opacity: .55; transition: color .15s ease, background .15s ease, opacity .15s ease; }
 @media (hover: hover) {
   .row-delete__btn:hover { color: var(--clay); background: var(--clay-soft); opacity: 1; }
@@ -878,10 +899,8 @@ input:focus::placeholder, textarea:focus::placeholder { color: transparent; }
 .plan__tools { align-items: center; margin-top: var(--space-8); }
 .plan__split { display: flex; align-items: center; gap: var(--space-5); margin: 0; }
 .plan__split select { width: auto; }
-.plan__sum { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-8); flex-wrap: wrap; margin: var(--space-9) 0 var(--space-6); }
-.plan__sum label { display: block; margin: 0; }
-.plan__sum input { display: block; max-width: 220px; margin-top: var(--space-3); }
-.plan__sum .big-figure { margin: 0; }
+.plan__sum { display: flex; align-items: center; gap: var(--space-5) var(--space-8); flex-wrap: wrap; margin: var(--space-9) 0 var(--space-6); }
+.plan__sum p { margin: 0; }
 
 /* ── Renglones del contrato: nota y fotos bajo el concepto ───────────── */
 .hist .line { align-items: center; }
@@ -952,7 +971,8 @@ input:focus::placeholder, textarea:focus::placeholder { color: transparent; }
 .col-filter__dates .field { margin-bottom: var(--space-5); }
 .col-filter__dates input { min-height: 48px; }
 .col-filter__foot { display: flex; align-items: center; justify-content: space-between; margin-top: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--linen); }
-.filter-note { display: flex; align-items: center; min-height: var(--tap-quiet); margin: 0; font-size: var(--text-label); }
+.filter-note { display: flex; align-items: center; min-height: var(--tap-quiet); margin: 0; font-size: var(--text-label); white-space: nowrap; }
+.quick-filters { align-items: center; margin-bottom: var(--space-8); }
 
 /* Qué se agrega: cuatro botones, dos por dos. */
 .kind-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-7); margin-top: var(--space-8); }
@@ -991,14 +1011,26 @@ input:focus::placeholder, textarea:focus::placeholder { color: transparent; }
 .tbl td { white-space: nowrap; }
 .tbl td.tbl__long { white-space: normal; min-width: 220px; overflow-wrap: anywhere; }
 .tbl-scroll.is-scroll { overflow: auto; max-height: max(240px, calc(100dvh - var(--bar-h) - var(--space-9))); overscroll-behavior-x: contain; }
-.tbl-scroll.is-scroll .tbl th { top: 0; }
+/* El cuadro que se desliza lleva la orilla y las esquinas; la tabla de adentro, no. */
+.tbl-scroll.is-scroll { border-radius: var(--radius); box-shadow: 0 0 0 1px var(--tape); }
+.tbl-scroll.is-scroll .tbl { border-radius: 0; }
+.tbl-scroll.is-scroll .tbl th { top: 0; background: var(--linen); }
+.tbl-scroll.is-scroll .tbl td { border-left: 0; border-right: 0; border-radius: 0; }
+.tbl-scroll.is-scroll .tbl tbody tr:last-child td { border-bottom: 0; }
+/* Los anchos los reparte ScrollTable; lo que no cabe en su columna se corta con «…». */
+.tbl-scroll .tbl { table-layout: fixed; }
+.tbl-scroll .tbl--measure { table-layout: auto; width: max-content; }
+.tbl--measure .tbl__empty { display: none; }
+.tbl-scroll .tbl td, .tbl-scroll .tbl td .falta { overflow: hidden; text-overflow: ellipsis; }
+.tbl-scroll .tbl td.row-delete { overflow: visible; }
+.tbl-scroll .tbl td .bdg, .tbl-scroll .tbl td .state { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.tbl td.tbl__empty { padding: 40px; text-align: center; color: var(--ink-faint); white-space: normal; }
 /* El catálogo del kiosco deja sitio a sus filtros y al pie del carrito. */
 .k-table-wrap.is-scroll { margin: 0 var(--gutter) var(--space-9); padding: 0; max-height: max(320px, calc(100dvh - var(--bar-h) - var(--footer-h) - 90px)); }
 .k-table-wrap.is-scroll:last-child { margin-bottom: 150px; padding: 0; }
 
 /* ── Teléfono y tableta, parados o acostados ─────────────────────────── */
 .btn-quiet, .btn-link { white-space: nowrap; }
-.plan > .state { display: block; width: fit-content; margin-top: var(--space-4); }
 .nip-row { display: grid; grid-template-columns: minmax(110px, 190px) 1fr 1fr auto; gap: var(--space-5); align-items: center; margin-bottom: var(--space-6); }
 .nip-row .field { margin: 0; min-width: 0; }
 .nip-row .err { grid-column: 1 / -1; margin: 0; }
@@ -1119,3 +1151,15 @@ input[aria-invalid='true'] { border-color: var(--clay); }
   .datos .status-select { width: 100%; min-width: 0; }
   .inv-head { gap: var(--space-5); }
 }
+
+/* Una pregunta de sí o no: el título y sus dos botones. */
+.sheet--ask { text-align: center; }
+.sheet--ask h2 { font-size: 24px; line-height: 1.3; }
+.sheet--ask .sheet-actions button { min-width: 120px; }
+/* Al abrir la ficha en los abonos, el título queda debajo de la barra fija. */
+.panel--target { scroll-margin-top: calc(var(--bar-h) + var(--space-6)); }
+/* El carrito no tiene encabezado: su orilla la lleva la tabla. */
+.tbl.k-cart { border: 1px solid var(--tape); }
+.tbl.k-cart td:first-child { border-left: 0; }
+.tbl.k-cart td:last-child { border-right: 0; }
+.tbl.k-cart tbody tr:last-child td { border-bottom: 0; }

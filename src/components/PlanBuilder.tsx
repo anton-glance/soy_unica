@@ -1,7 +1,7 @@
 import { money, parseMoney } from '../lib/format'
 import { DateInput } from './DateInput'
 import { todayLocal } from '../lib/period'
-import { addMonths, daysBetween } from '../../shared/dates'
+import { addMonths } from '../../shared/dates'
 import { MAX_PLAN_ROWS, planAmounts, sortPlan, type PlanRow } from '../../shared/plan'
 
 /** Un renglón mientras se teclea: el valor es texto hasta que se guarda. */
@@ -13,6 +13,9 @@ interface DraftRow {
   date: string
 }
 export interface PlanDraft { rows: DraftRow[] }
+
+/** Lo tecleado, para saber si cambió. */
+export const planKey = (draft: PlanDraft): string => JSON.stringify(draft.rows.map((r) => [r.unit, r.value, r.pickup, r.date]))
 
 let nextKey = 1
 const row = (over: Partial<DraftRow> = {}): DraftRow => ({ key: nextKey++, unit: '$', value: '', pickup: false, date: '', ...over })
@@ -63,26 +66,17 @@ export function readPlan(draft: PlanDraft, total: number): {
  * contrato, y su fecha. No hay plantillas. Se usa igual en la sesión de venta y
  * en la ficha de la clienta.
  */
-export function PlanBuilder({ total, draft, onChange, weddingDate, minDays = 0 }: {
+export function PlanBuilder({ total, draft, onChange }: {
   /** El total del contrato. */
   total: number
   draft: PlanDraft
   onChange: (draft: PlanDraft) => void
-  weddingDate: string | null
-  minDays?: number
 }) {
   const plan = readPlan(draft, total)
   const set = (key: number, over: Partial<DraftRow>) =>
     onChange({ ...draft, rows: draft.rows.map((r) => (r.key === key ? { ...r, ...over } : r)) })
 
   const lastDate = sortPlan(plan.rows).filter((r) => r.due_date).at(-1)?.due_date ?? null
-  // Sólo se avisa: el plan lo decide la tienda con su clienta.
-  const late = weddingDate && lastDate && daysBetween(lastDate, weddingDate) < minDays
-    ? lastDate > weddingDate
-      ? 'Ojo: el último pago queda después de la boda.'
-      : `Ojo: el último pago queda a menos de ${minDays} días de la boda.`
-    : null
-
   /** Cambia entre $ y % sin perder lo que ya valía ese pago. */
   function toggleUnit(r: DraftRow, unit: '$' | '%', cents: number) {
     if (r.unit === unit) return
@@ -174,11 +168,8 @@ export function PlanBuilder({ total, draft, onChange, weddingDate, minDays = 0 }
 
       <div className="plan__sum">
         <p className="big-figure">Total: <span className="mono">{money(total)}</span></p>
+        <p className={plan.problem ? 'state late' : 'state'} role="status">{plan.problem ?? 'El plan suma el total.'}</p>
       </div>
-      {plan.problem
-        ? <p className="state late" role="status">{plan.problem}</p>
-        : <p className="state" role="status">El plan suma el total.</p>}
-      {late && <p className="state late">{late}</p>}
     </div>
   )
 }

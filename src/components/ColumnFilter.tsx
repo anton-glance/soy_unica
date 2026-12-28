@@ -71,24 +71,36 @@ export function ColumnFilter({ label, active, onClear, children }: {
 }
 
 /** Una opción para marcar. */
-export function FilterOption({ label, checked, onToggle }: { label: string; checked: boolean; onToggle: () => void }) {
+export function FilterOption({ label, checked, onToggle, group }: {
+  label: string; checked: boolean; onToggle: () => void
+  /** Con grupo sólo se puede escoger una. */
+  group?: string | undefined
+}) {
   return (
     <label className="col-filter__opt">
-      <input type="checkbox" checked={checked} onChange={onToggle} />
+      <input type={group ? 'radio' : 'checkbox'} name={group} checked={checked} onChange={onToggle} />
       <span>{label}</span>
     </label>
   )
 }
 
 /** El embudo de una columna de fecha: periodos y un rango a la medida, nunca futuro. */
-export function DateColumnFilter({ label, value, onChange }: { label: string; value: DateFilter; onChange: (value: DateFilter) => void }) {
+export function DateColumnFilter({ label, value, single, onChange }: {
+  label: string; value: DateFilter
+  /** Un solo periodo a la vez. */
+  single?: boolean
+  onChange: (value: DateFilter) => void
+}) {
   const today = todayLocal()
   const custom = value.keys.includes('custom')
   const problem = custom ? customProblem(value.from, value.to, today) : null
   return (
     <ColumnFilter label={label} active={value.keys.length > 0} onClear={() => onChange(NO_DATES)}>
       {PERIODS.map((p) => (
-        <FilterOption key={p.key} label={p.label} checked={value.keys.includes(p.key)} onToggle={() => onChange({ ...value, keys: toggle(value.keys, p.key) })} />
+        <FilterOption
+          key={p.key} label={p.label} group={single ? label : undefined} checked={value.keys.includes(p.key)}
+          onToggle={() => onChange({ ...value, keys: single ? [p.key] : toggle(value.keys, p.key) })}
+        />
       ))}
       {custom && (
         <div className="col-filter__dates">

@@ -10,11 +10,12 @@ import { CustomerFields, readCustomer } from '../components/CustomerFields'
 import { SortHeader } from '../components/SortHeader'
 import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
-import { PlanBuilder, planFrom, readPlan } from '../components/PlanBuilder'
+import { PlanBuilder, planFrom, planKey, readPlan } from '../components/PlanBuilder'
 import { PrintOverlay } from '../components/PrintOverlay'
 import type { PhotoKind } from '../lib/image'
 import { Field } from '../components/Field'
-import { Dialog } from '../components/Dialog'
+import { Dialog, DialogCancel } from '../components/Dialog'
+import { useFormDirty, useUnsaved } from '../lib/unsaved'
 import { IconButton } from '../components/IconButton'
 import { Screen } from '../components/Screen'
 import { SESSION_KEY, LOST_REASONS } from './SalesSession'
@@ -84,16 +85,20 @@ const COLS = [
 
 export function ClientsModule() {
   const navigate = useNavigate()
-  const [view, setView] = useState<{ at: 'list' } | { at: 'contract'; folio: string } | { at: 'new' } | { at: 'client'; id: number }>(() => {
+  const [view, setView] = useState<{ at: 'list' } | { at: 'contract'; folio: string; payments?: boolean } | { at: 'new' } | { at: 'client'; id: number }>(() => {
     const params = new URLSearchParams(window.location.search)
     const folio = params.get('folio')
     const cliente = params.get('cliente')
-    if (folio) return { at: 'contract', folio }
+    if (folio) return { at: 'contract', folio, payments: params.get('ver') === 'pagos' }
     if (cliente) return { at: 'client', id: Number(cliente) }
     return { at: 'list' }
   })
 
-  if (view.at === 'contract') return <ContractView folio={view.folio} onBack={() => setView({ at: 'list' })} />
+  if (view.at === 'contract') {
+    // Desde «Todos los pagos» se abre en sus abonos, y se regresa a esa lista.
+    const fromPayments = view.payments === true
+    return <ContractView folio={view.folio} atPayments={fromPayments} onBack={() => (fromPayments ? navigate('/pagos-todos') : setView({ at: 'list' }))} />
+  }
   if (view.at === 'new') {
     return <NewClient onBack={() => setView({ at: 'list' })} onCreated={(folio) => setView({ at: 'contract', folio })} />
   }
@@ -195,7 +200,7 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
         <div className="inv-bar">
           <div className="field" style={{ flex: 1, minWidth: 260 }}>
             <label htmlFor="cq">Buscar</label>
-            <input id="cq" type="text" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" autoFocus />
+            <input id="cq" type="text" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
           </div>
           <a className="btn-quiet" href="/api/clients/export">Exportar CSV</a>
         </div>
@@ -211,7 +216,7 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
             <thead>
               <tr>
                 {COLS.map(([key, label]) => (
-                  <SortHeader key={key} label={label} filter={filters[key]} dir={sort === key ? dir : null} onSort={(next) => { setSort(key); setDir(next) }} />
+                  <SortHeader key={key} label={label} filter={filters[key]} shrink={key === 'name' ? 1 : key === 'phone' ? 2 : undefined} dir={sort === key ? dir : null} onSort={(next) => { setSort(key); setDir(next) }} />
                 ))}
                 {owner && <th aria-label="Eliminar" />}
               </tr>
@@ -221,7 +226,7 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
                 const status = clientStatus(row)
                 return (
                 <tr key={row.customer_id} onClick={() => onOpen(row)}>
-                  <td className="model">{[row.name, row.apellido].filter(Boolean).join(' ') || 'Sin nombre'}</td>
+                  <td className="model" title={[row.name, row.apellido].filter(Boolean).join(' ')}>{[row.name, row.apellido].filter(Boolean).join(' ') || 'Sin nombre'}</td>
                   <td className="mono">{formatPhoneMX(row.phone)}</td>
                   <td className="mono">{dateMX(localDate(row.registrada))}</td>
                   <td className="status-cell" onClick={(e) => e.stopPropagation()}>
@@ -240,7 +245,7 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
               })}
               {sorted.length === 0 && (
                 <tr>
-                  <td colSpan={COLS.length + (owner ? 1 : 0)} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>
+                  <td colSpan={COLS.length + (owner ? 1 : 0)} className="tbl__empty">
                     {filtered ? 'Nada coincide con esos filtros.' : 'Nada coincide con esa búsqueda.'}
                   </td>
                 </tr>
@@ -257,6 +262,7 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
 /** La ficha en blanco: sus datos la registran y abren su ficha, lista para llenarse. */
 function NewClient({ onBack, onCreated }: { onBack: () => void; onCreated: (folio: string) => void }) {
   const form = useRef<HTMLFormElement>(null)
+  useUnsaved(useFormDirty(form))
   return (
     <Screen title="Clienta nueva" onBack={onBack} backLabel="Regresar a la búsqueda">
       <div className="wrap">
@@ -312,7 +318,6 @@ interface Detail {
   lines: ContractLine[]
   installments: { id: number; pct: number | null; amount_cents: number; due_type: 'fixed' | 'on_pickup'; due_date: string | null }[]
   progress: { action: string; label: string; at: string | null; problem: string | null }[]
-  store: { min_days_before_wedding: number } | null
   payments: { id: number; paid_at: string; amount_cents: number; method: string; receipt_folio: string | null; voided_at: string | null; void_reason: string | null }[]
   documents: { id: string; kind: string; label: string | null; created_at: string; payment_id: number | null }[]
   ledger: { total_cents: number; paid_cents: number; balance_cents: number; coverage: Coverage[]; next_due: Coverage | null; overdue: Coverage[] }
@@ -326,13 +331,20 @@ interface Detail {
 
 const METHOD_LABEL: Record<string, string> = { cash: 'Efectivo', transfer: 'Transferencia', points: 'Puntos' }
 
-function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) {
+function ContractView({ folio, atPayments, onBack }: {
+  folio: string
+  /** Abre la ficha en sus abonos. */
+  atPayments: boolean
+  onBack: () => void
+}) {
   const { me } = useSession()
   const navigate = useNavigate()
   const [detail, setDetail] = useState<Detail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [dialog, setDialog] = useState<'customer' | 'plan' | 'document' | null>(null)
+  const [voiding, setVoiding] = useState<Detail['payments'][number] | null>(null)
+  const paymentsPanel = useRef<HTMLDivElement>(null)
   const [printing, setPrinting] = useState<'contrato' | 'medidas' | null>(null)
   const [statuses, setStatuses] = useState<ClientStatusOption[]>([])
 
@@ -345,6 +357,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
   const [fileIds, setFileIds] = useState<string[]>([])
   const [photoKey, setPhotoKey] = useState(0)
   const [photoMissing, setPhotoMissing] = useState(false)
+  useUnsaved(Boolean(amount || receipt || fileIds.length > 0))
 
   const load = useCallback(async () => {
     try {
@@ -357,6 +370,8 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
   }, [folio])
 
   useEffect(() => { void load() }, [load])
+  const ready = detail !== null
+  useEffect(() => { if (ready && atPayments) paymentsPanel.current?.scrollIntoView() }, [ready, atPayments])
   useEffect(() => {
     void get<{ statuses: ClientStatusOption[] }>('/clients/statuses').then(({ data }) => setStatuses(data.statuses)).catch(() => undefined)
   }, [])
@@ -434,7 +449,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
 
         <div className="panel">
           <ContractLines
-            folio={detail.contract.folio} lines={detail.lines} total={detail.ledger.total_cents}
+            folio={detail.contract.folio} lines={detail.lines} adjustments={detail.adjustments} total={detail.ledger.total_cents}
             editable={signed} card={card} onChange={saved}
             title={card ? 'Lo que se lleva' : undefined}
           />
@@ -613,7 +628,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
           </div>
         )}
 
-        <div className="panel">
+        <div className="panel panel--target" ref={paymentsPanel}>
           <h3 style={{ marginBottom: 'var(--space-6)' }}>Abonos registrados</h3>
           {detail.payments.length === 0 && <p className="muted">Todavía no hay abonos.</p>}
           <div className="hist">
@@ -627,19 +642,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
                 <span className="row" style={{ alignItems: 'center' }}>
                   <span className="mono" style={{ textDecoration: p.voided_at ? 'line-through' : undefined }}>{money(p.amount_cents)}</span>
                   {me?.role === 'owner' && !p.voided_at && (
-                    <ActionButton
-                      className="btn-link btn-link--small"
-                      onAction={async () => {
-                        const reason = window.prompt('¿Por qué se cancela este abono?')
-                        if (!reason?.trim()) return
-                        await post(`/payments/${p.id}/void`, { reason: reason.trim() })
-                        await load()
-                        setToast('Abono cancelado. El renglón se queda a la vista.')
-                        window.setTimeout(() => setToast(null), 4000)
-                      }}
-                    >
-                      Cancelar
-                    </ActionButton>
+                    <button type="button" className="btn-link btn-link--small" onClick={() => setVoiding(p)}>Cancelar</button>
                   )}
                 </span>
               </div>
@@ -700,6 +703,8 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
                   key={doc.id}
                   label="Pago registrado"
                   doc={doc}
+                  // Uno eliminado ya no viene en la lista, pero su foto sigue aquí.
+                  cancelled={payment ? payment.voided_at !== null : doc.payment_id !== null}
                   note={[payment && money(payment.amount_cents), payment?.receipt_folio && `nota ${payment.receipt_folio}`].filter(Boolean).join(' · ')}
                 />
               )
@@ -711,6 +716,9 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
       </div>
       {toast && <div className="toast">{toast}</div>}
 
+      {voiding && (
+        <VoidPayment payment={voiding} onClose={() => setVoiding(null)} onVoided={async () => { setVoiding(null); await saved('Abono cancelado. El renglón se queda a la vista.') }} />
+      )}
       {dialog === 'customer' && detail.customer && (
         <EditCustomer customer={detail.customer} onClose={() => setDialog(null)} onSaved={async () => { setDialog(null); await saved('Datos guardados.') }} />
       )}
@@ -724,18 +732,44 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
   )
 }
 
+/** Cancelar un abono pide su motivo: queda en el historial. */
+function VoidPayment({ payment, onClose, onVoided }: { payment: Detail['payments'][number]; onClose: () => void; onVoided: () => Promise<void> }) {
+  const [reason, setReason] = useState('')
+  return (
+    <Dialog
+      title={`Cancelar el abono de ${money(payment.amount_cents)}`} onCancel={onClose} dirty={reason.trim() !== ''} closeLabel="Regresar" narrow
+      actions={
+        <>
+          <DialogCancel>Regresar</DialogCancel>
+          <ActionButton
+            disabled={!reason.trim()} done="Cancelado"
+            onAction={async () => { await post(`/payments/${payment.id}/void`, { reason: reason.trim() }); await onVoided() }}
+          >
+            Cancelar abono
+          </ActionButton>
+        </>
+      }
+    >
+      <Field label="¿Por qué se cancela? (obligatorio)">
+        {(id) => <textarea id={id} autoFocus value={reason} onChange={(e) => setReason(e.target.value)} />}
+      </Field>
+    </Dialog>
+  )
+}
+
 /** El plan de esta clienta, en cualquier momento. Los abonos ya hechos se quedan. */
 function EditPlan({ detail, onClose, onSaved }: { detail: Detail; onClose: () => void; onSaved: () => Promise<void> }) {
   const [draft, setDraft] = useState(() => planFrom(detail.installments))
+  const [initial] = useState(() => planKey(draft))
   const total = detail.contract.total_cents
   const plan = readPlan(draft, total)
   const belowPaid = total < detail.ledger.paid_cents
   return (
     <Dialog
-      title={detail.ledger.paid_cents > 0 ? `Plan de pago (incluye los ${money(detail.ledger.paid_cents)} ya pagados)` : 'Plan de pago'} onCancel={onClose} closeLabel="Cancelar" big
+      title={detail.ledger.paid_cents > 0 ? `Plan de pago (incluye los ${money(detail.ledger.paid_cents)} ya pagados)` : 'Plan de pago'} onCancel={onClose} dirty={planKey(draft) !== initial} closeLabel="Cancelar" big
       actions={
         <>
-          <button type="button" className="btn-quiet" onClick={onClose}>Cancelar</button>
+          <DialogCancel />
           <ActionButton
             disabled={plan.problem !== null || belowPaid} done="Guardado"
             onAction={async () => {
@@ -748,10 +782,7 @@ function EditPlan({ detail, onClose, onSaved }: { detail: Detail; onClose: () =>
         </>
       }
     >
-      <PlanBuilder
-        total={total} draft={draft} onChange={setDraft}
-        weddingDate={detail.customer?.wedding_date ?? null} minDays={detail.store?.min_days_before_wedding ?? 0}
-      />
+      <PlanBuilder total={total} draft={draft} onChange={setDraft} />
       {belowPaid && <p className="state late">Ya pagó {money(detail.ledger.paid_cents)}: el total no puede quedar debajo de eso.</p>}
     </Dialog>
   )
@@ -763,7 +794,7 @@ function AddDocument({ contractId, onClose, onUploaded }: { contractId: number; 
   const [count, setCount] = useState(0)
   return (
     <Dialog
-      title="Agregar documento" onCancel={onClose} closeLabel="Cerrar" narrow
+      title="Agregar documento" onCancel={onClose} dirty={count === 0 && name.trim() !== ''} closeLabel="Cerrar" narrow
       actions={count > 0 ? <button type="button" className="btn-main" onClick={onClose}>Terminar</button> : undefined}
     >
       <Field label="Nombre del documento (INE, guía de envío…)">
@@ -787,20 +818,22 @@ function AddDocument({ contractId, onClose, onUploaded }: { contractId: number; 
  * nombre del documento una segunda vez (antes «Pendiente · Ajustes de
  * medidas» iba seguido de «Ajustes de medidas» otra vez, renglón por medio).
  */
-function DocCard({ label, doc, kind, contractId, onUploaded, note, onRemove, onPrint }: {
+function DocCard({ label, doc, kind, contractId, onUploaded, note, cancelled, onRemove, onPrint }: {
   label: string
   doc?: { id: string; created_at: string }
   kind?: PhotoKind
   contractId?: number
   onUploaded?: (fileId: string) => void | Promise<void>
   note?: string
+  /** El comprobante de un abono que ya no cuenta. */
+  cancelled?: boolean
   onRemove?: () => Promise<void>
   /** La hoja en blanco se imprime desde su propia tarjeta. */
   onPrint?: () => void
 }) {
   return (
-    <div className={`doc-card ${doc ? 'doc-card--done' : 'doc-card--pending'}${onPrint ? ' doc-card--print' : ''}`}>
-      <span className="doc-card__status">{doc ? 'Completado' : 'Pendiente'}</span>
+    <div className={`doc-card ${cancelled ? 'doc-card--void' : doc ? 'doc-card--done' : 'doc-card--pending'}${onPrint ? ' doc-card--print' : ''}`}>
+      <span className="doc-card__status">{cancelled ? 'Cancelado' : doc ? 'Completado' : 'Pendiente'}</span>
       {doc
         ? <a className="doc-card__name" href={`/api/files/${doc.id}`} target="_blank" rel="noopener noreferrer">{label}</a>
         : <span className="doc-card__name">{label}</span>}

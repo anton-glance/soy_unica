@@ -64,12 +64,15 @@ const COLS = [
   ['size', 'Talla'], ['price', 'Precio'], ['quantity', 'Cant.'], ['status', 'Estado'], ['modified', 'Mod.'],
 ] as const
 
+/** En qué orden se encogen cuando no caben: primero el texto largo, al último el dinero. */
+const SHRINK: Record<string, number> = { code: 1, name: 1, brand: 2, size: 2, photo: 3, kind: 3, status: 3, modified: 3, price: 4, quantity: 4, cost: 4 }
+
 export function Inventory() {
   const { me } = useSession()
   const navigate = useNavigate()
   const isOwner = me?.role === 'owner'
   const [q, setQ] = useState('')
-  // Los embudos y los controles de arriba mueven lo mismo: nunca se contradicen.
+  // Los embudos y los botones de arriba mueven lo mismo: nunca se contradicen.
   const [states, setStates] = useState<string[]>([])
   const [kinds, setKinds] = useState<ItemKind[]>([])
   const [dates, setDates] = useState<DateFilter>(NO_DATES)
@@ -137,7 +140,7 @@ export function Inventory() {
         {Object.entries(ST).map(([key, [label]]) => <FilterOption key={key} label={label} checked={states.includes(key)} onToggle={() => setStates(toggle(states, key))} />)}
       </ColumnFilter>
     ),
-    modified: <DateColumnFilter label="Mod." value={dates} onChange={setDates} />,
+    modified: <DateColumnFilter single label="Mod." value={dates} onChange={setDates} />,
   }
 
   return (
@@ -159,22 +162,10 @@ export function Inventory() {
             <label htmlFor="iq">Buscar</label>
             <input id="iq" type="text" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
           </div>
-          <div className="field" style={{ minWidth: 180 }}>
-            <label htmlFor="ikind">Tipo</label>
-            <select id="ikind" value={kinds.length > 1 ? 'varios' : kinds[0] ?? ''} onChange={(e) => setKinds(e.target.value ? [e.target.value as ItemKind] : [])}>
-              <option value="">Todos los tipos</option>
-              {kinds.length > 1 && <option value="varios" disabled>Varios tipos</option>}
-              <option value="dress">Vestidos</option>
-              <option value="mantilla">Mantillas</option>
-              <option value="tiara">Tiaras</option>
-              <option value="cinto">Cintos</option>
-              <option value="otros">Otros</option>
-            </select>
-          </div>
           <a className="btn-quiet" href="/api/items/export">Exportar CSV</a>
         </div>
 
-        <div className="row" style={{ marginBottom: 'var(--space-9)' }}>
+        <div className="row quick-filters">
           {(reviewCount > 0 || review) && (
             <button type="button" className="chip chip--sm chip--danger" aria-pressed={review} onClick={() => setReview(!review)}>
               {`Por verificar (${reviewCount})`}
@@ -188,19 +179,18 @@ export function Inventory() {
               {`${ST[st]?.[0]} (${countOf(st)})`}
             </button>
           ))}
+          <span className="muted filter-note">
+            {`${shown.length} de ${items.length} artículos`}
+            {filtered && <button type="button" className="btn-link btn-link--small" onClick={clear}>Quitar filtros</button>}
+          </span>
         </div>
-
-        <p className="muted filter-note">
-          {`${shown.length} de ${items.length} artículos`}
-          {filtered && <button type="button" className="btn-link btn-link--small" onClick={clear}>Quitar filtros</button>}
-        </p>
 
         <ScrollTable>
           <table className="tbl tbl--items">
             <thead>
               <tr>
                 {(isOwner ? [...COLS, ['cost', 'Costo'] as const] : COLS).map(([key, label]) => (
-                  <SortHeader key={key} label={label} filter={filters[key]} dir={sort === key ? dir : null} onSort={(next) => { setSort(key); setDir(next) }} />
+                  <SortHeader key={key} label={label} shrink={SHRINK[key]} filter={filters[key]} dir={sort === key ? dir : null} onSort={(next) => { setSort(key); setDir(next) }} />
                 ))}
                 {isOwner && <th aria-label="Eliminar" />}
               </tr>
@@ -215,8 +205,8 @@ export function Inventory() {
                       ? <img src={`/api/files/${item.photos[0]}`} alt="" style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 'var(--radius-sm, 4px)' }} />
                       : <span aria-label="Sin foto" style={{ color: 'var(--clay)', fontSize: '20px', fontWeight: 'var(--weight-medium)' }}>✗</span>}
                   </td>
-                  <td className="mono">{item.code}</td>
-                  <td className="model">
+                  <td className="mono" title={item.code}>{item.code}</td>
+                  <td className="model" title={item.name}>
                     {item.name}
                     {[...missing].some((f) => !HAS_COLUMN.has(f)) && (
                       <span className="falta" style={{ display: 'block' }}>
@@ -247,7 +237,7 @@ export function Inventory() {
               })}
               {shown.length === 0 && (
                 <tr>
-                  <td colSpan={isOwner ? 12 : 10} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>
+                  <td colSpan={isOwner ? 12 : 10} className="tbl__empty">
                     Nada coincide con esa búsqueda. Borra el filtro o agrega el artículo.
                   </td>
                 </tr>
@@ -295,7 +285,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm({ ...form, [k]: e.target.value })
   const [confirming, setConfirming] = useState(false)
-  // Lo que traía la ficha al abrirse: si algo cambió, la (X) guarda antes de cerrar.
+  // Lo que traía la ficha al abrirse: si algo cambió, la (X) pregunta antes de cerrar.
   const [initialForm] = useState(form)
   // La dueña guarda toda la ficha; la vendedora sólo la cantidad.
   const dirty = isOwner
@@ -311,7 +301,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
     ? 'La cantidad está en negativo: se vendió más de lo que había. Escribe cuántos hay de verdad (0 o más).'
     : typed === null || !Number.isInteger(typed) ? 'Pon la cantidad: es obligatoria.' : null
 
-  // Guarda lo de la ficha que a cada quien le toca. Lo comparten «Guardar cambios» y la (X).
+  // Guarda lo de la ficha que a cada quien le toca.
   async function save(): Promise<string> {
     if (quantityProblem) throw new ApiError(quantityProblem, 400, 'quantity')
     const newQuantity = typed as number
@@ -332,17 +322,15 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
     return `${item.name} guardado como ${label}.`
   }
 
-  // La (X) guarda lo que se cambió; si no se pudo guardar, la ficha se queda
-  // abierta con el motivo en vez de tirar el cambio sin avisar.
-  async function closeSheet() {
-    if (negative) { setCloseError(quantityProblem); return }
-    if (!dirty) { onClose(); return }
-    try {
-      await onChanged(await save())
-    } catch (err) {
-      setCloseError(err instanceof Error ? err.message : 'No se pudo guardar. Vuelve a intentar.')
-    }
+  // Una cantidad guardada en negativo no deja cerrar: hay que decir cuántos hay.
+  const stuck = (item.quantity ?? 0) < 0
+  function closeSheet() {
+    if (stuck) setCloseError('Antes de cerrar, escribe cuántos hay de verdad (0 o más) y guarda.')
+    else onClose()
   }
+  const closeProblem = closeError && (
+    <p className="err" role="alert" style={{ marginTop: 'var(--space-9)' }} ref={(el) => el?.scrollIntoView({ block: 'nearest' })}>{closeError}</p>
+  )
 
   // Las fotos del artículo, si ya tiene. La dueña las cambia aquí mismo.
   const [photos, setPhotos] = useState<Shot[]>([])
@@ -356,7 +344,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
   }, [item.id])
 
   return (
-    <Dialog title={item.name} onCancel={() => void closeSheet()} closeLabel={dirty ? 'Guardar y cerrar la ficha' : 'Cerrar la ficha'} full big>
+    <Dialog title={item.name} onCancel={closeSheet} dirty={dirty && !stuck} closeLabel="Cerrar la ficha" full big>
       <p className="muted" style={{ textAlign: 'center', margin: '0 0 var(--space-8)' }}>
         código {item.code} · {KIND_LABEL[item.kind].toLowerCase()} · {item.quantity === null ? 'falta cantidad' : `${item.quantity} en existencia`}
       </p>
@@ -366,8 +354,6 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
           Por verificar: falta {[...missing].map((f) => FALTA[f] ?? f).join(', ')}.
         </p>
       )}
-
-      {closeError && <p className="err" role="alert" style={{ textAlign: 'center' }}>{closeError}</p>}
 
       {negative
         ? <p className="pill pill--clay" style={{ display: 'block', textAlign: 'center', margin: '0 0 var(--space-10)' }}>{quantityProblem}</p>
@@ -452,6 +438,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
 
             {!isOwner && item.notes && <p className="lede">{item.notes}</p>}
 
+            {closeProblem}
             {isOwner ? (
               <div className="row" style={{ marginTop: 'var(--space-11)' }}>
                 <ActionButton
@@ -518,6 +505,7 @@ function AddItem({ isOwner, onClose, onAdded }: { isOwner: boolean; onClose: () 
     code: '', name: '', brand: '', size: '', cut: '', color: '', notes: '',
     kind: 'dress', price: '', cost: '', quantity: '1',
   })
+  const [initial] = useState(() => JSON.stringify(form))
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm((f) => ({ ...f, [key]: e.target.value }))
   const [photos, setPhotos] = useState<Shot[]>([])
@@ -535,7 +523,7 @@ function AddItem({ isOwner, onClose, onAdded }: { isOwner: boolean; onClose: () 
   const missingPhoto = attempted && photos.length === 0
 
   return (
-    <Dialog title="Nuevo artículo" onCancel={onClose} closeLabel="Cerrar sin guardar" full big>
+    <Dialog title="Nuevo artículo" onCancel={onClose} dirty={JSON.stringify(form) !== initial || photos.length > 0} closeLabel="Cerrar sin guardar" full big>
       <div className="f3">
         <Field label="Modelo" invalid={missingName}>{(id) => <input id={id} type="text" value={form.name} onChange={set('name')} />}</Field>
         <Field label="Marca" invalid={missingBrand}>{(id) => <input id={id} type="text" value={form.brand} onChange={set('brand')} />}</Field>

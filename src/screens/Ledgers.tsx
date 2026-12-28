@@ -65,7 +65,7 @@ interface PaymentRow {
   voided_at: string | null; void_reason: string | null; folio: string; bride: string
 }
 
-const METHOD_ES: Record<string, string> = { cash: 'Efectivo', transfer: 'Transferencia' }
+const METHOD_ES: Record<string, string> = { cash: 'Efectivo', transfer: 'Transferencia', points: 'Puntos' }
 
 export function PaymentsLedger() {
   const navigate = useNavigate()
@@ -106,14 +106,14 @@ export function PaymentsLedger() {
           <table className="tbl">
             <thead>
               <tr>
-                <th>Fecha</th><th>Clienta</th><th>Folio</th><th>Monto</th><th>Forma</th><th>Nota</th><th>Estado</th><th aria-label="Eliminar" />
+                <th>Fecha</th><th data-shrink="1">Clienta</th><th>Folio</th><th>Monto</th><th>Forma</th><th data-shrink="1">Nota</th><th>Estado</th><th aria-label="Eliminar" />
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id} style={{ opacity: r.voided_at ? .5 : 1, cursor: 'default' }}>
+                <tr key={r.id} style={{ opacity: r.voided_at ? .5 : 1 }} onClick={() => navigate(`/clientes?folio=${encodeURIComponent(r.folio)}&ver=pagos`)}>
                   <td className="mono">{dateMX(r.paid_at)}</td>
-                  <td className="model">{r.bride || 'Sin nombre'}</td>
+                  <td className="model" title={r.bride}>{r.bride || 'Sin nombre'}</td>
                   <td className="mono">{r.folio}</td>
                   <td className="mono" style={{ textDecoration: r.voided_at ? 'line-through' : undefined }}>{money(r.amount_cents)}</td>
                   <td>{METHOD_ES[r.method] ?? r.method}</td>
@@ -123,7 +123,7 @@ export function PaymentsLedger() {
                 </tr>
               ))}
               {rows.length === 0 && (
-                <tr><td colSpan={8} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>Ningún pago en este periodo.</td></tr>
+                <tr><td colSpan={8} className="tbl__empty">Ningún pago en este periodo.</td></tr>
               )}
             </tbody>
           </table>
@@ -176,7 +176,7 @@ export function ExpensesLedger() {
         <ScrollTable>
           <table className="tbl">
             <thead>
-              <tr><th>Fecha</th><th>Categoría</th><th>Monto</th><th>Proveedor</th><th>Nota</th><th aria-label="Eliminar" /></tr>
+              <tr><th>Fecha</th><th data-shrink="2">Categoría</th><th>Monto</th><th data-shrink="2">Proveedor</th><th data-shrink="1" data-cap="420" data-floor="200">Nota</th><th aria-label="Eliminar" /></tr>
             </thead>
             <tbody>
               {rows.map((r) => (
@@ -190,7 +190,7 @@ export function ExpensesLedger() {
                 </tr>
               ))}
               {rows.length === 0 && (
-                <tr><td colSpan={6} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>Ningún gasto en este periodo.</td></tr>
+                <tr><td colSpan={6} className="tbl__empty">Ningún gasto en este periodo.</td></tr>
               )}
             </tbody>
           </table>

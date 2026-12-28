@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import { hasUnsaved } from '../lib/unsaved'
+import { useDiscard } from './Confirm'
 import { IconButton } from './IconButton'
 
 /**
@@ -14,15 +16,19 @@ import { IconButton } from './IconButton'
  *
  * Los diálogos no usan esto: llevan su propia (X) en su esquina y no tienen
  * regreso.
+ *
+ * Salir con algo a medio escribir pregunta antes (`useUnsaved`).
  */
 export function Screen({
-  title, onBack, backLabel = 'Regresar', onClose, closeLabel = 'Salir', right, center, children, footer,
+  title, onBack, backLabel = 'Regresar', onClose, closeLabel = 'Salir', closeAsks = false, right, center, children, footer,
 }: {
   title: ReactNode
   onBack?: () => void
   backLabel?: string
   onClose?: () => void
   closeLabel?: string
+  /** La (X) ya abre su propia pregunta: no se hacen dos. */
+  closeAsks?: boolean
   /**
    * Reemplaza la (X) del hueco derecho por lo que haga falta ahí — el kiosco
    * pone «Sesión abierta» y «Cerrar sesión», que son del kiosco y no una
@@ -35,20 +41,22 @@ export function Screen({
   children?: ReactNode
   footer?: ReactNode
 }) {
+  const { leave, question } = useDiscard(hasUnsaved)
   return (
     <>
       <header className="topbar">
         <div className="topbar__slot">
-          {onBack && <IconButton kind="back" label={backLabel} onClick={onBack} />}
+          {onBack && <IconButton kind="back" label={backLabel} onClick={() => leave(onBack)} />}
         </div>
         <h1 className="topbar__title">{title}</h1>
         <div className="topbar__slot topbar__slot--end">
-          {right ?? (onClose && <IconButton kind="close" label={closeLabel} onClick={onClose} />)}
+          {right ?? (onClose && <IconButton kind="close" label={closeLabel} onClick={() => (closeAsks ? onClose() : leave(onClose))} />)}
         </div>
       </header>
 
       <main className={center ? 'screen screen--center' : 'screen'}>{children}</main>
       {footer && <div className="screen__footer">{footer}</div>}
+      {question}
     </>
   )
 }

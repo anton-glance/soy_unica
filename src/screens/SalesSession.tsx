@@ -3,10 +3,11 @@ import { ApiError, UnauthorizedError, get, post } from '../lib/api'
 import { money, parseMoney } from '../lib/format'
 import { useSession } from '../lib/session'
 import { useNavigate } from '../lib/router'
+import { useFormDirty, useUnsaved } from '../lib/unsaved'
 import { CustomerFields, readCustomer } from '../components/CustomerFields'
 import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
-import { PlanBuilder, emptyPlan, planFrom, readPlan, type PlanDraft } from '../components/PlanBuilder'
+import { PlanBuilder, planKey, emptyPlan, planFrom, readPlan, type PlanDraft } from '../components/PlanBuilder'
 import { ScrollTable } from '../components/ScrollTable'
 import { Dialog } from '../components/Dialog'
 import { GownArt } from '../components/GownArt'
@@ -212,6 +213,7 @@ export function SalesSession() {
       backLabel="Regresar al inicio"
       onClose={() => closeRef.current?.open()}
       closeLabel="Cerrar sesión"
+      closeAsks
     >
       <div className="wrap">
         {state.contract && (
@@ -250,6 +252,8 @@ function Kiosk({ sessionId, onChange, onClosed }: {
   const [filter, setFilter] = useState('todos')
   const [open, setOpen] = useState<KioskItem | null>(null)
   const [cartOpen, setCartOpen] = useState(false)
+  // Los precios tecleados en el carrito se conservan aunque se cierre para seguir viendo.
+  const [typed, setTyped] = useState<Record<number, string>>({})
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -316,16 +320,16 @@ function Kiosk({ sessionId, onChange, onClosed }: {
           <thead>
             <tr>
               <th aria-label="Foto" />
-              <th>Código</th>
-              <th>Modelo</th>
+              <th data-shrink="1">Código</th>
+              <th data-shrink="1">Modelo</th>
               {withKind && <th>Tipo</th>}
-              <th>Marca</th>
-              <th>Talla</th>
-              {!withKind && <th>Corte</th>}
-              <th>Color</th>
+              <th data-shrink="2">Marca</th>
+              <th data-shrink="2">Talla</th>
+              {!withKind && <th data-shrink="2">Corte</th>}
+              <th data-shrink="2">Color</th>
               {showPrices && <th>Precio</th>}
               <th>Cant.</th>
-              <th>Estado</th>
+              <th data-shrink="3">Estado</th>
               <th aria-label="Carrito" />
             </tr>
           </thead>
@@ -454,6 +458,8 @@ function Kiosk({ sessionId, onChange, onClosed }: {
       {cartOpen && (
         <CartReview
           cart={cart}
+          typed={typed}
+          onType={setTyped}
           showPrices={showPrices}
           hasAccessories={accessories.length > 0}
           onClose={() => setCartOpen(false)}
@@ -476,8 +482,10 @@ function Kiosk({ sessionId, onChange, onClosed }: {
  * total. Lo único que se pide es que haya exactamente un vestido. A lo que no
  * tenga precio en Inventario se le puede escribir uno aquí; si no, va en $0.
  */
-function CartReview({ cart, showPrices, hasAccessories, onClose, onAddAccessories, onRemove, onContinue }: {
+function CartReview({ cart, typed, onType, showPrices, hasAccessories, onClose, onAddAccessories, onRemove, onContinue }: {
   cart: KioskItem[]
+  typed: Record<number, string>
+  onType: (typed: Record<number, string>) => void
   showPrices: boolean
   hasAccessories: boolean
   onClose: () => void
@@ -495,7 +503,6 @@ function CartReview({ cart, showPrices, hasAccessories, onClose, onAddAccessorie
       ? 'Empieza con un solo vestido: quita los demás. Otro se agrega después, en el plan de pago.'
       : null
 
-  const [typed, setTyped] = useState<Record<number, string>>({})
   const priceOf = (i: KioskItem) => (i.price_cents > 0 ? i.price_cents : (parseMoney(typed[i.id] ?? '') ?? 0))
   const total = cart.reduce((n, i) => n + priceOf(i), 0)
 
@@ -539,7 +546,7 @@ function CartReview({ cart, showPrices, hasAccessories, onClose, onAddAccessorie
                     <input
                       type="text" inputMode="decimal" className="k-price" placeholder="Precio" autoComplete="off"
                       aria-label={`Precio de ${item.name}`}
-                      value={typed[item.id] ?? ''} onChange={(e) => setTyped({ ...typed, [item.id]: e.target.value })}
+                      value={typed[item.id] ?? ''} onChange={(e) => onType({ ...typed, [item.id]: e.target.value })}
                     />
                   </td>
                 )
@@ -573,6 +580,7 @@ function CartReview({ cart, showPrices, hasAccessories, onClose, onAddAccessorie
 // ───────────────────────────────────────────────────── datos de novia ──
 function BrideForm({ sessionId, onDone }: { sessionId: number; onDone: () => Promise<void> }) {
   const form = useRef<HTMLFormElement>(null)
+  useUnsaved(useFormDirty(form))
   return (
     <form ref={form} className="panel" onSubmit={(e) => e.preventDefault()}>
       <CustomerFields />
@@ -693,16 +701,16 @@ function SheetSigned({ sessionId, state, onDone }: { sessionId: number; state: S
 
 interface DraftContract {
   contract: { folio: string; total_cents: number; discount_cents: number }
-  customer: { wedding_date: string | null } | null
   lines: ContractLine[]
   installments: PlanRow[]
-  store: { min_days_before_wedding: number } | null
 }
 
 /** Lo que se lleva y cómo lo va a pagar. No hay planes fijos: se arma con ella. */
 function Terms({ sessionId, folio, onDone }: { sessionId: number; folio: string; onDone: () => Promise<void> }) {
   const [data, setData] = useState<DraftContract | null>(null)
   const [draft, setDraft] = useState<PlanDraft>(emptyPlan)
+  const [saved, setSaved] = useState<string | null>(null)
+  useUnsaved(saved !== null && planKey(draft) !== saved)
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async (fresh: boolean) => {
@@ -711,7 +719,11 @@ function Terms({ sessionId, folio, onDone }: { sessionId: number; folio: string;
       setData(d)
       setError(null)
       // Al agregar algo se conserva lo que ya se estaba tecleando del plan.
-      if (fresh) setDraft(planFrom(d.installments))
+      if (fresh) {
+        const plan = planFrom(d.installments)
+        setDraft(plan)
+        setSaved(planKey(plan))
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo cargar el contrato.')
     }
@@ -737,10 +749,7 @@ function Terms({ sessionId, folio, onDone }: { sessionId: number; folio: string;
       </div>
       <div className="panel">
         <h3 style={{ marginBottom: 'var(--space-6)' }}>Plan de pago</h3>
-        <PlanBuilder
-          total={total} draft={draft} onChange={setDraft}
-          weddingDate={data.customer?.wedding_date ?? null} minDays={data.store?.min_days_before_wedding ?? 0}
-        />
+        <PlanBuilder total={total} draft={draft} onChange={setDraft} />
       </div>
       <div className="sticky-action">
         <ActionButton

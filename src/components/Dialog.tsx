@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { createContext, useContext, type ReactNode } from 'react'
+import { useDiscard } from './Confirm'
 import { IconButton } from './IconButton'
 
 /**
@@ -8,33 +9,47 @@ import { IconButton } from './IconButton'
  * display, con la cruz arriba a la derecha y su hueco reservado a la izquierda
  * para que el título quede al centro de verdad. Un diálogo no tiene regreso:
  * se cierra con la cruz.
+ *
+ * Con `dirty`, cerrar pregunta antes de tirar los cambios. Su botón «Cancelar»
+ * es <DialogCancel>, para que pregunte lo mismo que la cruz.
  */
+const CloseContext = createContext<() => void>(() => undefined)
+
+export function DialogCancel({ children = 'Cancelar' }: { children?: ReactNode }) {
+  return <button type="button" className="btn-quiet" onClick={useContext(CloseContext)}>{children}</button>
+}
+
 export function Dialog({
-  title, children, onCancel, closeLabel = 'Cerrar', actions, narrow, full, big,
+  title, children, onCancel, dirty = false, closeLabel = 'Cerrar', actions, narrow, full, big,
 }: {
   title: string
   children?: ReactNode
   onCancel: () => void
+  /** Hay cambios sin guardar. */
+  dirty?: boolean | (() => boolean)
   closeLabel?: string
   actions?: ReactNode
   narrow?: boolean
   full?: boolean
   big?: boolean
 }) {
+  const { leave, question } = useDiscard(() => (typeof dirty === 'function' ? dirty() : dirty))
+  const close = () => leave(onCancel)
   return (
+    <CloseContext value={close}>
     <div
       className={`veil${full ? ' full' : ''}`}
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onClick={(e) => { if (e.target === e.currentTarget) onCancel() }}
+      onClick={(e) => { if (e.target === e.currentTarget) close() }}
     >
       <div className={`sheet${narrow ? ' sheet-narrow' : ''}`}>
         <div className="sheet-head">
           <div className="sheet-head__slot" />
           <h2>{title}</h2>
           <div className="sheet-head__slot sheet-head__slot--end">
-            <IconButton kind="close" label={closeLabel} onClick={onCancel} size={big ? 'lg' : 'md'} />
+            <IconButton kind="close" label={closeLabel} onClick={close} size={big ? 'lg' : 'md'} />
           </div>
         </div>
         {/*
@@ -47,5 +62,7 @@ export function Dialog({
         {actions && <div className="sheet-actions row">{actions}</div>}
       </div>
     </div>
+    {question}
+    </CloseContext>
   )
 }

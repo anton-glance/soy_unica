@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { get, post } from '../lib/api'
 import { dateMX, money, parseMoney } from '../lib/format'
 import { ActionButton } from '../components/ActionButton'
-import { Dialog } from '../components/Dialog'
+import { Dialog, DialogCancel } from '../components/Dialog'
 import { Field } from '../components/Field'
 import { GownArt } from '../components/GownArt'
 import { PhotoSet, type Shot } from '../components/PhotoSet'
+import type { Adjustment } from './ClientExtras'
 
 /**
  * Lo que la clienta se lleva o se le cobra: artículos del inventario, envío,
@@ -24,9 +25,11 @@ const KINDS: [LineKind, string][] = [
 ]
 const TITLE: Record<string, string> = { shipping: 'Envío', alteration: 'Ajuste del vestido', other: 'Otro concepto' }
 
-export function ContractLines({ folio, lines, total, editable, card = false, title = 'Lo que se llevó', onChange }: {
+export function ContractLines({ folio, lines, adjustments = [], total, editable, card = false, title = 'Lo que se llevó', onChange }: {
   folio: string
   lines: ContractLine[]
+  /** Lo que se le sumó o restó al total con «Ajustar»: cada uno es un renglón. */
+  adjustments?: Adjustment[]
   total: number
   editable: boolean
   /** Se lleva en la ficha, sin sesión de venta: hasta el vestido se puede quitar. */
@@ -72,7 +75,13 @@ export function ContractLines({ folio, lines, total, editable, card = false, tit
             </span>
           </div>
         ))}
-        {lines.length === 0 && <p className="muted">Sin renglones registrados.</p>}
+        {[...adjustments].sort((a, b) => a.id - b.id).map((a) => (
+          <div key={`a${a.id}`} className="line">
+            <span className="line__what">Ajuste: {a.reason}</span>
+            <span className="row row--tight"><span className="mono">{a.delta_cents > 0 ? '+' : '−'}{money(Math.abs(a.delta_cents))}</span></span>
+          </div>
+        ))}
+        {lines.length === 0 && adjustments.length === 0 && <p className="muted">Sin renglones registrados.</p>}
       </div>
 
       {adding && (
@@ -103,7 +112,7 @@ export function ContractLines({ folio, lines, total, editable, card = false, tit
           narrow
           actions={
             <>
-              <button type="button" className="btn-quiet" onClick={() => setRemoving(null)}>Cancelar</button>
+              <DialogCancel />
               <ActionButton
                 done="Quitado"
                 onAction={async () => {
@@ -176,6 +185,8 @@ function LineForm({ title, kind, line, total, onClose, onSave }: {
   const [price, setPrice] = useState(line ? String(line.price_cents / 100) : '')
   const [note, setNote] = useState(line?.note ?? '')
   const [photos, setPhotos] = useState<Shot[]>(() => (line?.files ?? []).map((id) => ({ file_id: id, url: `/api/files/${id}` })))
+  const typed = JSON.stringify([description, price, note, photos.map((p) => p.file_id)])
+  const [initial] = useState(typed)
   const cents = parseMoney(price)
   const alteration = kind === 'alteration'
 
@@ -183,10 +194,10 @@ function LineForm({ title, kind, line, total, onClose, onSave }: {
 
   return (
     <Dialog
-      title={title} onCancel={onClose} closeLabel="Cancelar"
+      title={title} onCancel={onClose} dirty={typed !== initial} closeLabel="Cancelar"
       actions={
         <>
-          <button type="button" className="btn-quiet" onClick={onClose}>Cancelar</button>
+          <DialogCancel />
           <ActionButton
             disabled={incomplete} done="Guardado"
             onAction={() => onSave({
@@ -299,11 +310,12 @@ function PickItem({ total, onClose, onPick }: {
         <Dialog
           title="Agregar artículo"
           onCancel={() => setChosen(null)}
+          dirty={price.trim() !== ''}
           closeLabel="Cancelar"
           narrow
           actions={
             <>
-              <button type="button" className="btn-quiet" onClick={() => setChosen(null)}>Cancelar</button>
+              <DialogCancel />
               <ActionButton done="Agregado" onAction={() => onPick(chosen, cents)}>Agregar</ActionButton>
             </>
           }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { get, patch, post } from '../lib/api'
 import { bytes, parseMoney } from '../lib/format'
 import { useNavigate } from '../lib/router'
+import { useEdits, useUnsaved } from '../lib/unsaved'
 import { BackupCard } from './Backup'
 import { StatusSettings } from './ClientStatus'
 import { ActionButton } from '../components/ActionButton'
@@ -10,7 +11,7 @@ import { Screen } from '../components/Screen'
 
 interface Store {
   id: string; name: string; address: string; phone: string; report_email: string | null
-  kiosk_show_prices: number; min_days_before_wedding: number; contract_template: string
+  kiosk_show_prices: number; contract_template: string
   session_timeout_hours: number
   hotel_daily_cents: number; hotel_free_days: number; late_fee_pct: number
   retention_sold_photos_months: number; retention_client_docs_months: number; retention_expense_photos_months: number
@@ -111,6 +112,7 @@ function StorageCard({ storage }: { storage: Storage | null }) {
 function Pins({ users }: { users: SettingsData['users'] }) {
   const [pins, setPins] = useState<Record<number, string>>({})
   const [confirms, setConfirms] = useState<Record<number, string>>({})
+  useUnsaved([...Object.values(pins), ...Object.values(confirms)].some(Boolean))
   const roleLabel = (u: { name: string; role: string }) => {
     const role = u.role === 'owner' ? 'Dueña' : 'Vendedora'
     return u.name === role ? role : `${u.name} · ${role}`
@@ -170,13 +172,13 @@ function StoreRules({ store, onSaved }: { store: Store; onSaved: () => Promise<v
     name: store.name,
     address: store.address,
     report_email: store.report_email ?? '',
-    min_days_before_wedding: String(store.min_days_before_wedding),
     hotel_daily: String(store.hotel_daily_cents / 100),
     hotel_free_days: String(store.hotel_free_days),
     late_fee_pct: String(store.late_fee_pct),
     session_timeout_hours: String(store.session_timeout_hours),
     kiosk_show_prices: store.kiosk_show_prices === 1,
   })
+  const settled = useEdits(form)
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm({ ...form, [k]: e.target.value })
 
@@ -188,10 +190,7 @@ function StoreRules({ store, onSaved }: { store: Store; onSaved: () => Promise<v
         <Field label="Correo para reportes">{(id) => <input id={id} type="text" value={form.report_email} onChange={set('report_email')} />}</Field>
       </div>
       <Field label="Dirección">{(id) => <input id={id} type="text" value={form.address} onChange={set('address')} />}</Field>
-      <div className="f3">
-        <Field label="Días mínimos entre la última parcialidad y la boda">
-          {(id) => <input id={id} type="text" inputMode="numeric" value={form.min_days_before_wedding} onChange={set('min_days_before_wedding')} />}
-        </Field>
+      <div className="two">
         <Field label="Hotel de vestido por día">
           {(id) => <input id={id} type="text" inputMode="decimal" value={form.hotel_daily} onChange={set('hotel_daily')} />}
         </Field>
@@ -218,13 +217,13 @@ function StoreRules({ store, onSaved }: { store: Store; onSaved: () => Promise<v
         onAction={async () => {
           await patch('/settings/store', {
             name: form.name, address: form.address, report_email: form.report_email,
-            min_days_before_wedding: Number(form.min_days_before_wedding),
             hotel_daily_cents: parseMoney(form.hotel_daily) ?? 0,
             hotel_free_days: Number(form.hotel_free_days),
             late_fee_pct: Number(form.late_fee_pct),
             session_timeout_hours: Number(form.session_timeout_hours),
             kiosk_show_prices: form.kiosk_show_prices,
           })
+          settled()
           await onSaved()
         }}
       >
@@ -242,6 +241,7 @@ function Retention({ store, floors, onSaved }: { store: Store; floors: Record<st
     archive_target: store.archive_target,
     archive_before_delete: store.archive_before_delete === 1,
   })
+  const settled = useEdits(form)
   const [dry, setDry] = useState<{ deletable: { id: string; kind: string; bytes: number }[]; held: { id: string; kind: string; reason: string }[]; deletable_bytes: number } | null>(null)
 
   return (
@@ -283,6 +283,7 @@ function Retention({ store, floors, onSaved }: { store: Store; floors: Record<st
               archive_target: form.archive_target,
               archive_before_delete: form.archive_before_delete,
             })
+            settled()
             await onSaved()
           }}
         >
@@ -320,6 +321,7 @@ const PLACEHOLDERS = '{{bride_name}} {{apellido}} {{phone}} {{wedding_date}} {{d
 function Template({ store, onSaved }: { store: Store; onSaved: () => Promise<void> }) {
   const [template, setTemplate] = useState(store.contract_template)
   const [preview, setPreview] = useState('')
+  const settled = useEdits(template)
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -348,7 +350,7 @@ function Template({ store, onSaved }: { store: Store; onSaved: () => Promise<voi
           />
         )}
       </Field>
-      <ActionButton onAction={async () => { await patch('/settings/store', { contract_template: template }); await onSaved() }}>
+      <ActionButton onAction={async () => { await patch('/settings/store', { contract_template: template }); settled(); await onSaved() }}>
         Guardar la plantilla
       </ActionButton>
 
@@ -386,6 +388,7 @@ function CommissionRow({ commission, onSaved }: { commission: SettingsData['comm
     basis: commission.basis,
     period: commission.period,
   }))
+  const settled = useEdits(form)
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [k]: e.target.value })
 
   return (
@@ -428,6 +431,7 @@ function CommissionRow({ commission, onSaved }: { commission: SettingsData['comm
               basis: form.basis,
               period: form.period,
             })
+            settled()
             await onSaved()
           }}
         >

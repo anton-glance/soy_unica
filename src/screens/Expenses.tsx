@@ -3,6 +3,7 @@ import { get, post } from '../lib/api'
 import { dateMX, money, parseMoney, weekdayMX } from '../lib/format'
 import { useNavigate } from '../lib/router'
 import { todayLocal } from '../lib/period'
+import { useUnsaved } from '../lib/unsaved'
 import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
 import { Field } from '../components/Field'
@@ -33,6 +34,7 @@ export function Expenses() {
   const [category, setCategory] = useState<string | null>(null)
   const [vendor, setVendor] = useState('')
   const [note, setNote] = useState('')
+  useUnsaved(Boolean(amount || vendor || note || category || fileId))
 
   // Un fallo al cargar se dice en pantalla: antes el botón se quedaba apagado
   // sin categorías y sin decir por qué. Tampoco se lanza, para que un fallo al
