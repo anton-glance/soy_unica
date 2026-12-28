@@ -3,8 +3,8 @@ import { Kiosk, sql } from './helpers/client'
 import { PLAN_40_30_30 } from './helpers/contract'
 
 /**
- * Una clienta nueva desde Clientes, sin sesión de venta: su ficha en borrador se
- * llena con lo que sea, y al activarla es una venta como cualquier otra.
+ * Una clienta nueva desde Clientes, sin sesión de venta: su contrato nace activo,
+ * se llena con lo que sea y cuenta como venta desde lo primero que se le cobra.
  */
 interface Line { id: number; description: string; line_kind: string; price_cents: number }
 interface Detail { contract: { id: number; status: string; total_cents: number }; lines: Line[]; item: { id: number } | null }
@@ -53,39 +53,52 @@ describe('clienta nueva', () => {
     expect((await bad({ apellido: 'Y', wedding_date: '2020-01-01' })).error).toMatch(/anterior a hoy/)
   })
 
-  it('se llena, se activa, descuenta del inventario y cuenta en el reporte', async () => {
+  it('nace activa, descuenta al agregar y cuenta en el reporte', async () => {
+    const sales = async (folio: string) => (await owner.get<{ ventas: { folio: string; dress: { code: string } | null; accessories: { code: string }[]; total_cents: number; added_after: unknown[] }[] }>('/api/reports/period')).ventas.filter((v) => v.folio === folio)
+    const row = async (id: number) => (await seller.get<{ results: { customer_id: number; contract_status: string; unsigned: number; measured: number }[] }>('/api/clients?q=8110004455')).results.filter((r) => r.customer_id === id)
     const { folio, customer_id } = await create()
-    const { results } = await seller.get<{ results: { customer_id: number; contract_status: string; contract_session_id: number | null }[] }>('/api/clients?q=8110004455')
-    expect(results.find((r) => r.customer_id === customer_id)).toMatchObject({ contract_status: 'draft', contract_session_id: null })
+    expect(await row(customer_id)).toEqual([expect.objectContaining({ contract_status: 'active', unsigned: 1, measured: 0 })])
+    expect(await sales(folio)).toEqual([]) // vacía todavía no es venta
 
     await seller.post(path(folio, '/lines'), { kind: 'item', item_id: ids['NC-CERO'] })
+    expect(await quantity(ids['NC-CERO'] as number)).toBe(-1)
     await seller.post(path(folio, '/lines'), { kind: 'item', item_id: ids['NC-NADA'], price_cents: 200_000 })
-    const d = await seller.post<Detail>(path(folio, '/lines'), { kind: 'shipping', price_cents: 50_000 })
-    expect(d.contract).toMatchObject({ status: 'draft', total_cents: 1_250_000 })
-    expect(d.lines.map((l) => l.line_kind)).toEqual(['dress', 'accessory', 'shipping'])
-    expect(await quantity(ids['NC-CERO'] as number)).toBe(0) // todavía no se vende
-
-    // Sin plan ni foto no se activa, ni se cobra.
-    expect((await seller.refusal(path(folio, '/sign'))).status).toBe(409)
-    await seller.post(path(folio, '/plan'), { rows: PLAN_40_30_30 })
-    expect((await seller.refusal(path(folio, '/sign'))).error).toMatch(/foto/)
-    expect((await seller.refusal('/api/payments', { folio, amount_cents: 100, method: 'cash', file_ids: ['x'] })).status).toBe(409)
-
-    await seller.upload('contract', d.contract.id)
-    const signed = await seller.post<Detail>(path(folio, '/sign'))
-    expect(signed.contract.status).toBe('active')
-    expect(await quantity(ids['NC-CERO'] as number)).toBe(-1)
     expect(await quantity(ids['NC-NADA'] as number)).toBe(-1)
+    const d = await seller.post<Detail>(path(folio, '/lines'), { kind: 'shipping', price_cents: 50_000 })
+    expect(d.contract).toMatchObject({ status: 'active', total_cents: 1_250_000 })
+    expect(d.lines.map((l) => l.line_kind)).toEqual(['dress', 'accessory', 'shipping'])
+    expect(await sales(folio)).toEqual([expect.objectContaining({
+      total_cents: 1_250_000, dress: expect.objectContaining({ code: 'NC-CERO' }), accessories: [expect.objectContaining({ code: 'NC-NADA' })], added_after: [],
+    })])
 
-    // Activarlo otra vez no vuelve a descontar.
-    expect((await seller.refusal(path(folio, '/sign'))).status).toBe(409)
-    expect(await quantity(ids['NC-CERO'] as number)).toBe(-1)
-
-    const { ventas } = await owner.get<{ ventas: { folio: string; dress: { code: string } | null; total_cents: number }[] }>('/api/reports/period')
-    expect(ventas.filter((v) => v.folio === folio)).toEqual([expect.objectContaining({ total_cents: 1_250_000, dress: expect.objectContaining({ code: 'NC-CERO' }) })])
+    // Se cobra sin plan ni foto del contrato; la foto sólo cambia su avance.
+    await seller.post('/api/payments', { folio, amount_cents: 100_000, method: 'cash', file_ids: [await seller.upload('receipt', d.contract.id)] })
+    await seller.upload('contract', d.contract.id)
     // Una sola clienta en la lista, no un renglón por sesión.
-    const after = await seller.get<{ results: { customer_id: number }[] }>('/api/clients?q=8110004455')
-    expect(after.results.filter((r) => r.customer_id === customer_id)).toHaveLength(1)
+    expect(await row(customer_id)).toEqual([expect.objectContaining({ contract_status: 'active', unsigned: 0 })])
+  })
+
+  it('un anticipo antes de escoger nada no la da por liquidada', async () => {
+    const { folio } = await create({ phone: '8110004488' })
+    const { contract } = await seller.get<Detail>(path(folio))
+    await seller.post('/api/payments', { folio, amount_cents: 50_000, method: 'cash', file_ids: [await seller.upload('receipt', contract.id)] })
+    expect((await seller.get<Detail>(path(folio))).contract.status).toBe('active')
+    const d = await seller.post<Detail & { ledger: { balance_cents: number } }>(path(folio, '/lines'), { kind: 'other', description: 'Velo', price_cents: 80_000 })
+    expect(d).toMatchObject({ contract: { status: 'active' }, ledger: { balance_cents: 30_000 } })
+  })
+
+  it('una ficha que se quedó en borrador se activa al abrirla y descuenta una sola vez', async () => {
+    const { folio } = await create({ phone: '8110004499' })
+    const { contract } = await seller.get<Detail>(path(folio))
+    const id = ids['NC-RETIRADO'] as number
+    await sql(`INSERT INTO contract_items (contract_id, item_id, description, price_cents, line_kind, sort) VALUES (${contract.id}, ${id}, 'Vestido retirado', 500000, 'dress', 1);
+      UPDATE contracts SET status = 'draft', total_cents = 500000 WHERE id = ${contract.id}`)
+    const before = await quantity(id) as number
+    await Promise.all([seller.get(path(folio)), owner.get(path(folio))])
+    expect((await seller.get<Detail>(path(folio))).contract.status).toBe('active')
+    expect(await quantity(id)).toBe(before - 1)
+    const { ventas } = await owner.get<{ ventas: { folio: string }[] }>('/api/reports/period')
+    expect(ventas.filter((v) => v.folio === folio)).toHaveLength(1)
   })
 
   it('todo el recorrido: agregar, ajustar, puntos, documentos, abonos, más medidas y cambios', async () => {
@@ -93,10 +106,10 @@ describe('clienta nueva', () => {
     await seller.post(path(folio, '/lines'), { kind: 'item', item_id: ids['NC-CERO'] })
     await seller.post(path(folio, '/plan'), { rows: PLAN_40_30_30 })
 
-    // Ajustar el precio, todavía en borrador: el plan sigue sumando el total.
+    // Ajustar el precio: el plan sigue sumando el total.
     const adjusted = await seller.post<Detail & { installments: { amount_cents: number }[]; adjustments: unknown[] }>(
       path(folio, '/adjust'), { delta_cents: -100_000, reason: 'Precio acordado' })
-    expect(adjusted.contract).toMatchObject({ status: 'draft', total_cents: 900_000 })
+    expect(adjusted.contract).toMatchObject({ status: 'active', total_cents: 900_000 })
     expect(adjusted.installments.reduce((n, i) => n + i.amount_cents, 0)).toBe(900_000)
     expect(adjusted.adjustments).toHaveLength(1)
     // Quitar el vestido dejaría el total en negativo: se dice qué hacer.
@@ -105,8 +118,6 @@ describe('clienta nueva', () => {
     await seller.post(`/api/points/${customer_id}`, { points: 50, reason: 'Bienvenida' })
     await seller.upload('measurement_sheet', adjusted.contract.id)
     await seller.upload('contract', adjusted.contract.id)
-    await seller.post(path(folio, '/sign'))
-
     const pay = async (amount_cents: number) => seller.post('/api/payments', {
       folio, amount_cents, method: 'cash', file_ids: [await seller.upload('receipt', adjusted.contract.id)],
     })
@@ -124,7 +135,7 @@ describe('clienta nueva', () => {
     expect(end.documents.map((d) => d.kind).sort()).toEqual(['adjustments', 'contract', 'measurement_sheet', 'receipt', 'receipt'])
   })
 
-  it('en borrador el vestido se quita y el otro toma su lugar', async () => {
+  it('el vestido se quita y el otro toma su lugar; sin nada ya no es venta', async () => {
     const { folio } = await create({ phone: '8110004466' })
     await seller.post(path(folio, '/lines'), { kind: 'item', item_id: ids['NC-CERO'] })
     const two = await seller.post<Detail>(path(folio, '/lines'), { kind: 'item', item_id: ids['NC-VISTO'] })
@@ -132,6 +143,9 @@ describe('clienta nueva', () => {
     expect(left.lines.map((l) => l.line_kind)).toEqual(['dress'])
     expect(left.item?.id).toBe(ids['NC-VISTO'])
     const none = await seller.post<Detail>(path(folio, `/lines/${left.lines[0]?.id}/remove`))
-    expect(none).toMatchObject({ lines: [], contract: { total_cents: 0 } })
+    expect(none).toMatchObject({ lines: [], contract: { status: 'active', total_cents: 0 } })
+    const { ventas, sin_venta } = await owner.get<{ ventas: { folio: string }[]; sin_venta: { phone: string }[] }>('/api/reports/period')
+    expect(ventas.filter((v) => v.folio === folio)).toEqual([])
+    expect(sin_venta.filter((v) => v.phone.endsWith('8110004466'))).toEqual([])
   })
 })

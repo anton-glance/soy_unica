@@ -61,9 +61,11 @@ export async function recalculate(db: D1Database, contractId: number) {
   const ledger = buildLedger(contract.total_cents, installments, payments, todayISO())
   const balance = balanceOf(contract.total_cents, payments)
 
-  if (contract.status === 'active' && balance <= 0) {
+  // Una ficha todavía sin nada que cobrar no está liquidada: sigue activa.
+  const settled = contract.total_cents > 0 && balance <= 0
+  if (contract.status === 'active' && settled) {
     await stmt(db, `UPDATE contracts SET status = 'paid', updated_at = ? WHERE id = ? AND status = 'active'`, nowIso(), contractId).run()
-  } else if (contract.status === 'paid' && balance > 0) {
+  } else if (contract.status === 'paid' && !settled) {
     await stmt(db, `UPDATE contracts SET status = 'active', updated_at = ? WHERE id = ? AND status = 'paid'`, nowIso(), contractId).run()
   }
 

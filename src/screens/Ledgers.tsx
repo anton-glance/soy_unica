@@ -95,7 +95,6 @@ export function PaymentsLedger() {
       right={<a className="btn-quiet" href={`/api/payments/export?from=${p.range[0]}&to=${p.range[1]}`}>Exportar<span className="wide-only"> CSV</span></a>}
     >
       <div className="wrap">
-        <p className="lede">Cada abono registrado en esta sucursal en el periodo, cancelados incluidos.</p>
         {error && <p className="err">{error}</p>}
         <PeriodBar p={p} />
 
@@ -167,7 +166,6 @@ export function ExpensesLedger() {
       right={<a className="btn-quiet" href={`/api/expenses/export?from=${p.range[0]}&to=${p.range[1]}`}>Exportar<span className="wide-only"> CSV</span></a>}
     >
       <div className="wrap">
-        <p className="lede">Cada gasto registrado en esta sucursal en el periodo.</p>
         {error && <p className="err">{error}</p>}
         <PeriodBar p={p} />
 

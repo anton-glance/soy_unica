@@ -527,6 +527,13 @@ a.chip, a.btn-main, a.btn-quiet { text-decoration: none; }
   padding: var(--space-8); border: 1px solid var(--tape); border-radius: var(--radius-md);
   background: var(--paper); text-decoration: none; color: inherit; text-align: left;
 }
+.doc-card { position: relative; }
+/* La impresora vive en la esquina; el resto de la tarjeta abre la foto. */
+.doc-card > .icon-btn { position: absolute; top: var(--space-4); right: var(--space-4); z-index: 1; width: var(--tap-quiet); height: var(--tap-quiet); border: 0; background: none; }
+.doc-card--print .doc-card__status { padding-right: var(--tap-quiet); }
+a.doc-card__name { color: inherit; text-decoration: none; }
+a.doc-card__name::after { content: ''; position: absolute; inset: 0; }
+.doc-card .btn-link { position: relative; z-index: 1; align-self: flex-start; padding: 0; }
 .doc-card__status { font-size: var(--text-sm); color: var(--ink-faint); font-weight: var(--weight-medium); }
 .doc-card--done .doc-card__status { color: var(--sage); }
 /* Rojizo, no neutro: falta una foto y eso es lo primero que se debe notar,
@@ -746,7 +753,6 @@ label .falta { margin-left: var(--space-4); font-size: var(--text-xs); color: va
 /* Utilidades pequeñas que antes vivían como estilos sueltos en las pantallas. */
 .row--gap-bottom { margin-bottom: var(--space-9); }
 .pick-card .meta--stack, .pick-card .meta--stack > span { display: block; }
-.hint { color: var(--ink-faint); font-size: var(--text-label); min-height: 22px; margin: var(--space-1) 0 0; }
 .row--top-gap { margin-top: var(--space-9); }
 
 /* Ficha de la clienta: ajuste de valor, puntos y comentarios. */
@@ -891,10 +897,14 @@ input:focus::placeholder, textarea:focus::placeholder { color: transparent; }
 .status-cell { cursor: default; }
 .status-row { display: flex; align-items: center; gap: var(--space-6); margin-bottom: var(--space-6); }
 .status-row input { flex: 1; min-width: 0; }
-.client-info { display: flex; align-items: center; justify-content: space-between; gap: var(--space-6); flex-wrap: wrap; }
-.client-info--status { justify-content: flex-start; margin-top: var(--space-6); }
+.datos { margin: 0; }
+.datos > div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: var(--space-6); align-items: center; min-height: 40px; padding: var(--space-2) 0; }
+.datos dt { color: var(--ink-faint); white-space: nowrap; }
+.datos dd { margin: 0; overflow-wrap: anywhere; }
+.datos .status-select { max-width: 100%; }
+/* «Editar» cae en la misma esquina que «Ajustar» en el bloque de abajo. */
+.datos__foot { display: flex; justify-content: flex-end; }
 .progress-wait { text-align: right; }
-a.doc-card__name { color: inherit; }
 
 /* La tabla de clientas lleva una columna más: en la tableta parada se aprieta. */
 @media (max-width: 1000px) {
@@ -1083,10 +1093,9 @@ a.doc-card__name { color: inherit; }
   .kind-grid .btn-main { min-height: 64px; }
 }
 /* «Agregar clienta»: la segunda palabra se esconde en el teléfono. */
-.topbar .btn-main, .topbar .btn-quiet { gap: .25em; }
+.topbar .btn-main, .topbar .btn-quiet, .inv-head .btn-quiet { gap: .25em; }
 @media (max-width: 600px) {
   .sched td:first-child, .sched .state { white-space: nowrap; }
-  .client-info .btn-link { padding-left: 0; }
 }
 @media (min-width: 601px) and (max-width: 1000px) {
   .funnel, .funnel--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-6); }
@@ -1096,4 +1105,17 @@ a.doc-card__name { color: inherit; }
 @media (max-width: 560px) {
   .hist .line > .row { width: 100%; }
   .hist .line > .row > .mono { margin-right: auto; }
+}
+
+/* Un error de botón va arriba de él, a todo lo ancho del renglón de botones. */
+.err--action { margin: 0 0 var(--space-5); min-height: 0; }
+.row > .err--action, .panel-actions > .err--action, .comment-row > .err--action, .status-row > .err--action, .signed > .err--action { flex: 1 0 100%; order: -1; text-align: center; }
+.panel-actions, .comment-row, .status-row { flex-wrap: wrap; }
+.panel-actions--stack > .err--action { flex: 0 0 auto; }
+input[aria-invalid='true'] { border-color: var(--clay); }
+.inv-head:has(> .btn-quiet) { align-items: center; }
+@media (max-width: 600px) {
+  .datos > div { grid-template-columns: 122px minmax(0, 1fr); gap: var(--space-4); }
+  .datos .status-select { width: 100%; min-width: 0; }
+  .inv-head { gap: var(--space-5); }
 }

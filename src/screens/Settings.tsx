@@ -64,8 +64,6 @@ export function Settings() {
   return (
     <Screen title="Ajustes" onBack={back} backLabel="Regresar al inicio">
       <div className="wrap">
-        <p className="lede">Todo lo que se cambia aquí queda registrado en la bitácora: quién, qué y cuándo.</p>
-
         <StorageCard storage={storage} />
         <BackupCard />
         <Pins users={data.users} />
@@ -119,12 +117,7 @@ function Pins({ users }: { users: SettingsData['users'] }) {
   }
   return (
     <div className="panel">
-      <h3 style={{ marginBottom: 'var(--space-6)' }}>NIP</h3>
-      <p className="lede">
-        De 4 a 6 dígitos, escrito dos veces. El NIP nunca se guarda ni se registra en claro — si el
-        cambio queda mal escrito no hay forma de recuperarlo tú misma; avísale a quien te dé soporte
-        técnico para restablecerlo.
-      </p>
+      <h3 style={{ marginBottom: 'var(--space-6)' }}>NIP (de 4 a 6 dígitos, escrito dos veces)</h3>
       {users.map((user) => {
         const pin = pins[user.id] ?? ''
         const confirm = confirms[user.id] ?? ''
@@ -207,12 +200,11 @@ function StoreRules({ store, onSaved }: { store: Store; onSaved: () => Promise<v
         </Field>
       </div>
       <div className="two">
-        <Field label="Recargo por atraso (% mensual)" hint="Se sugiere; nunca se aplica solo.">
+        <Field label="Recargo por atraso (% mensual, sólo se sugiere)">
           {(id) => <input id={id} type="text" inputMode="decimal" value={form.late_fee_pct} onChange={set('late_fee_pct')} />}
         </Field>
         <Field
-          label="Horas sin actividad para dar una sesión por abandonada"
-          hint="Se cierra sola y suelta los vestidos que había apartado. Conserva lo que la clienta marcó."
+          label="Horas sin actividad para que una sesión se cierre sola"
         >
           {(id) => <input id={id} type="text" inputMode="numeric" value={form.session_timeout_hours} onChange={set('session_timeout_hours')} />}
         </Field>
@@ -254,17 +246,10 @@ function Retention({ store, floors, onSaved }: { store: Store; floors: Record<st
 
   return (
     <div className="panel">
-      <h3 style={{ marginBottom: 'var(--space-6)' }}>Retención de fotos</h3>
-      <p className="lede">
-        Estas fotos son la única prueba de la tienda si una clienta reclama. Antes de acortar
-        cualquiera de estos periodos, piensa en cuánto tiempo después de la entrega puede llegar
-        una aclaración.
-      </p>
-
+      <h3 style={{ marginBottom: 'var(--space-6)' }}>Retención de fotos (son la prueba si una clienta reclama)</h3>
       <div className="f3">
         <Field
-          label={`Fotos de artículos (meses desde que se retiran del catálogo, mínimo ${floors.retention_sold_photos_months})`}
-          hint="Cuenta desde que se venden o se retiran del catálogo a mano, no desde que entraron al inventario."
+          label={`Fotos de artículos (meses desde que se venden o se retiran, mínimo ${floors.retention_sold_photos_months})`}
         >
           {(id) => <input id={id} type="text" inputMode="numeric" value={form.sold} onChange={(e) => setForm({ ...form, sold: e.target.value })} />}
         </Field>
@@ -286,15 +271,8 @@ function Retention({ store, floors, onSaved }: { store: Store; floors: Record<st
       </Field>
       <label className="shot" style={{ marginBottom: 'var(--space-9)' }}>
         <input type="checkbox" checked={form.archive_before_delete} onChange={(e) => setForm({ ...form, archive_before_delete: e.target.checked })} style={{ width: 24, height: 24, minHeight: 0 }} />
-        <b>Archivar antes de borrar</b>
+        <b>Archivar antes de borrar (sin respaldo no se borra)</b>
       </label>
-      {form.archive_before_delete && form.archive_target === 'gdrive' && (
-        <p className="hint row--gap-bottom">
-          Una foto sólo se borra por retención después de subirse al respaldo de Google Drive (ver «Respaldo y
-          exportación» arriba). Mientras no esté respaldada, el borrado se niega y dice por qué. Nada se pierde.
-        </p>
-      )}
-
       <div className="row">
         <ActionButton
           onAction={async () => {
@@ -355,18 +333,12 @@ function Template({ store, onSaved }: { store: Store; onSaved: () => Promise<voi
   return (
     <div className="panel">
       <h3 style={{ marginBottom: 'var(--space-6)' }}>Plantilla del contrato</h3>
-      <p className="lede">
-        Es el contrato de la tienda, palabra por palabra. Marcadores disponibles: {PLACEHOLDERS}
-      </p>
-      <p className="muted" style={{ marginBottom: 'var(--space-8)' }}>
-        El plan de cada clienta entra con <b>{'{{plan_summary}}'}</b> (en una frase) o <b>{'{{schedule_table}}'}</b> (un renglón por pago).
-      </p>
       {!/\{\{\s*(plan_summary|schedule_table)\s*\}\}/.test(template) && (
         <p className="state late" role="status">
-          Este texto no trae ninguno de los dos: el contrato impreso saldría sin el plan de pago de la clienta.
+          Falta {'{{plan_summary}}'} o {'{{schedule_table}}'}: el contrato impreso saldría sin el plan de pago de la clienta.
         </p>
       )}
-      <Field label="Texto del contrato">
+      <Field label={`Texto del contrato (marcadores: ${PLACEHOLDERS})`}>
         {(id) => (
           <textarea
             id={id}
@@ -396,14 +368,7 @@ function Catalogs({ data, onSaved }: { data: SettingsData; onSaved: () => Promis
   return (
     <>
       <div className="panel">
-        <h3 style={{ marginBottom: 'var(--space-6)' }}>Comisiones</h3>
-        <p className="lede">
-          Lo que gana quien vende, sobre lo que la clienta pagó (no sobre el precio de lista): una
-          tabla de renglones por rango de precio, cada uno con su tasa. El primer renglón cuyo rango
-          incluye la venta es el que aplica —de ahí la prioridad—, así que un rango angosto casi
-          siempre necesita una prioridad más baja (se revisa primero) que el general que lo rodea.
-          Las tasas cambian por sucursal y con el tiempo, así que se editan aquí, no en el código.
-        </p>
+        <h3 style={{ marginBottom: 'var(--space-6)' }}>Comisiones (aplica el primer rango que incluye la venta)</h3>
         {data.commissions.map((c) => <CommissionRow key={c.id} commission={c} onSaved={onSaved} />)}
       </div>
     </>
@@ -426,11 +391,11 @@ function CommissionRow({ commission, onSaved }: { commission: SettingsData['comm
   return (
     <div className="panel" style={{ background: 'var(--ivory)', opacity: commission.active ? 1 : .6 }}>
       <div className="f3">
-        <Field label="Prioridad" hint="Más bajo se revisa primero">
+        <Field label="Prioridad (la más baja va primero)">
           {(id) => <input id={id} type="text" inputMode="numeric" value={form.priority} onChange={set('priority')} />}
         </Field>
         <Field label="Desde (precio de venta)">{(id) => <input id={id} type="text" inputMode="decimal" value={form.min_price} onChange={set('min_price')} />}</Field>
-        <Field label="Hasta" hint="Vacío = sin tope">{(id) => <input id={id} type="text" inputMode="decimal" value={form.max_price} onChange={set('max_price')} />}</Field>
+        <Field label="Hasta (vacío = sin tope)">{(id) => <input id={id} type="text" inputMode="decimal" value={form.max_price} onChange={set('max_price')} />}</Field>
       </div>
       <div className="f3">
         <Field label="Tasa (%)">{(id) => <input id={id} type="text" inputMode="decimal" value={form.rate_pct} onChange={set('rate_pct')} />}</Field>

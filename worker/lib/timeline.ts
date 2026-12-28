@@ -1,5 +1,6 @@
 import { all, one } from './db'
 import { centsToMXN } from './money'
+import { isCard } from './lines'
 
 /**
  * El historial de la ficha: todo lo que le pasó a la clienta y a su contrato,
@@ -37,7 +38,7 @@ function parse(json: string | null): Record<string, unknown> {
 
 export async function contractTimeline(
   db: D1Database,
-  contract: { id: number; folio: string; customer_id: number | null; signed_at: string | null; created_at?: string; plan_name: string | null; total_cents: number; signed_total_cents: number | null; seller_id: number },
+  contract: { id: number; folio: string; session_id: number | null; imported: number; customer_id: number | null; signed_at: string | null; created_at?: string; plan_name: string | null; total_cents: number; signed_total_cents: number | null; seller_id: number },
 ): Promise<TimelineEntry[]> {
   const users = new Map((await all<{ id: number; name: string }>(db, `SELECT id, name FROM users`)).map((u) => [u.id, u.name]))
   const who = (id: number | null | undefined) => (id ? users.get(id) ?? null : null)
@@ -49,11 +50,14 @@ export async function contractTimeline(
   }
 
   const signedTotal = contract.signed_total_cents ?? contract.total_cents
-  const signedAt = contract.signed_at ?? contract.created_at
+  // El que se lleva en la ficha no se firma en un momento: se registra, y cada
+  // cosa que se le agrega ya sale en su propio renglón.
+  const card = isCard(contract) && contract.signed_total_cents === null
+  const signedAt = card ? contract.created_at : contract.signed_at ?? contract.created_at
   if (signedAt) {
     out.push({
       at: signedAt, kind: 'contract', by: who(contract.seller_id),
-      text: `Contrato ${contract.folio} ${contract.signed_at ? 'firmado' : 'registrado'}${contract.plan_name ? ` · ${contract.plan_name}` : ''} · total ${centsToMXN(signedTotal)}`,
+      text: card ? `Contrato ${contract.folio} registrado` : `Contrato ${contract.folio} ${contract.signed_at ? 'firmado' : 'registrado'}${contract.plan_name ? ` · ${contract.plan_name}` : ''} · total ${centsToMXN(signedTotal)}`,
     })
   }
 

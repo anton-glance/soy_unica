@@ -18,26 +18,24 @@ export interface ContractLine {
   line_kind: string; added_at: string | null; note: string | null; files: string[]
 }
 
-export type LineKind = 'item' | 'shipping' | 'alteration' | 'other'
+type LineKind = 'item' | 'shipping' | 'alteration' | 'other'
 const KINDS: [LineKind, string][] = [
   ['item', 'Artículo del inventario'], ['shipping', 'Envío'], ['alteration', 'Ajuste del vestido'], ['other', 'Otro concepto'],
 ]
 const TITLE: Record<string, string> = { shipping: 'Envío', alteration: 'Ajuste del vestido', other: 'Otro concepto' }
 
-export function ContractLines({ folio, lines, total, editable, draft = false, startWith = null, title = 'Lo que se llevó', onChange }: {
+export function ContractLines({ folio, lines, total, editable, card = false, title = 'Lo que se llevó', onChange }: {
   folio: string
   lines: ContractLine[]
   total: number
   editable: boolean
-  /** Todavía es un borrador de la ficha: hasta el vestido se puede quitar. */
-  draft?: boolean
-  /** Abre de una vez el alta de este concepto. */
-  startWith?: LineKind | null
+  /** Se lleva en la ficha, sin sesión de venta: hasta el vestido se puede quitar. */
+  card?: boolean
   title?: string
   /** Ya se guardó algo: hay que volver a cargar. */
   onChange: (message: string) => Promise<void>
 }) {
-  const [adding, setAdding] = useState<LineKind | 'ask' | null>(startWith)
+  const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<ContractLine | null>(null)
   const [removing, setRemoving] = useState<ContractLine | null>(null)
   const path = `/contracts/${encodeURIComponent(folio)}/lines`
@@ -46,7 +44,7 @@ export function ContractLines({ folio, lines, total, editable, draft = false, st
     <>
       <div className="inv-head" style={{ marginBottom: 'var(--space-6)' }}>
         <h3 style={{ margin: 0 }}>{title}</h3>
-        {editable && <button type="button" className="btn-quiet" onClick={() => setAdding('ask')}>Agregar</button>}
+        {editable && <button type="button" className="btn-quiet" onClick={() => setAdding(true)}>Agregar</button>}
       </div>
       <div className="hist">
         {lines.map((line) => (
@@ -68,7 +66,7 @@ export function ContractLines({ folio, lines, total, editable, draft = false, st
             <span className="row row--tight">
               <span className="mono">{money(line.price_cents)}</span>
               {editable && <button type="button" className="btn-link btn-link--small" onClick={() => setEditing(line)}>Editar</button>}
-              {editable && (draft || line.line_kind !== 'dress') && (
+              {editable && (card || line.line_kind !== 'dress') && (
                 <button type="button" className="btn-link btn-link--small" onClick={() => setRemoving(line)}>Quitar</button>
               )}
             </span>
@@ -79,8 +77,8 @@ export function ContractLines({ folio, lines, total, editable, draft = false, st
 
       {adding && (
         <AddLine
-          path={path} total={total} first={adding === 'ask' ? null : adding} onClose={() => setAdding(null)}
-          onAdded={async (what) => { setAdding(null); await onChange(`${what} agregado. Se sumó al total.`) }}
+          path={path} total={total} onClose={() => setAdding(false)}
+          onAdded={async (what) => { setAdding(false); await onChange(`${what} agregado. Se sumó al total.`) }}
         />
       )}
 
@@ -122,7 +120,7 @@ export function ContractLines({ folio, lines, total, editable, draft = false, st
           <p>
             ¿Quitar <b>{removing.description}</b>? El total pasa de <b className="mono">{money(total)}</b> a{' '}
             <b className="mono">{money(total - removing.price_cents)}</b>.
-            {removing.item_id !== null && !draft && ' La cantidad del inventario no cambia: si la pieza regresó, súmala a mano en Inventario.'}
+            {removing.item_id !== null && ' La cantidad del inventario no cambia: si la pieza regresó, súmala a mano en Inventario.'}
           </p>
         </Dialog>
       )}
@@ -131,10 +129,10 @@ export function ContractLines({ folio, lines, total, editable, draft = false, st
 }
 
 /** Escoger qué se agrega y llenar lo que ese concepto pide. */
-function AddLine({ path, total, first, onClose, onAdded }: {
-  path: string; total: number; first: LineKind | null; onClose: () => void; onAdded: (what: string) => Promise<void>
+function AddLine({ path, total, onClose, onAdded }: {
+  path: string; total: number; onClose: () => void; onAdded: (what: string) => Promise<void>
 }) {
-  const [kind, setKind] = useState<LineKind | null>(first)
+  const [kind, setKind] = useState<LineKind | null>(null)
 
   if (kind === 'item') {
     return <PickItem total={total} onClose={onClose} onPick={async (item, price) => {
@@ -158,11 +156,11 @@ function AddLine({ path, total, first, onClose, onAdded }: {
 }
 
 /** Los cuatro conceptos, en dos por dos. */
-export function KindGrid({ onPick, disabled = false }: { onPick: (kind: LineKind) => void; disabled?: boolean }) {
+function KindGrid({ onPick }: { onPick: (kind: LineKind) => void }) {
   return (
     <div className="kind-grid">
       {KINDS.map(([value, label]) => (
-        <button key={value} type="button" className="btn-main" disabled={disabled} onClick={() => onPick(value)}>{label}</button>
+        <button key={value} type="button" className="btn-main" onClick={() => onPick(value)}>{label}</button>
       ))}
     </div>
   )
@@ -181,10 +179,7 @@ function LineForm({ title, kind, line, total, onClose, onSave }: {
   const cents = parseMoney(price)
   const alteration = kind === 'alteration'
 
-  const problem = kind === 'other' && !description.trim() ? 'Escribe qué se está cobrando.'
-    : alteration && !note.trim() ? 'Escribe qué hay que ajustarle.'
-    : cents === null ? 'Escribe el precio (0 si no se cobra).'
-    : null
+  const incomplete = (kind === 'other' && !description.trim()) || (alteration && !note.trim()) || cents === null
 
   return (
     <Dialog
@@ -193,7 +188,7 @@ function LineForm({ title, kind, line, total, onClose, onSave }: {
         <>
           <button type="button" className="btn-quiet" onClick={onClose}>Cancelar</button>
           <ActionButton
-            disabled={problem !== null} done="Guardado"
+            disabled={incomplete} done="Guardado"
             onAction={() => onSave({
               ...(kind === 'item' ? {} : { description: description.trim() }),
               price_cents: cents ?? 0, note: note.trim(),
@@ -215,14 +210,14 @@ function LineForm({ title, kind, line, total, onClose, onSave }: {
         </div>
       )}
       {kind === 'other' && (
-        <Field label="Concepto">{(id) => <input id={id} type="text" autoFocus maxLength={200} value={description} onChange={(e) => setDescription(e.target.value)} />}</Field>
+        <Field label="Concepto (obligatorio)">{(id) => <input id={id} type="text" autoFocus maxLength={200} value={description} onChange={(e) => setDescription(e.target.value)} />}</Field>
       )}
       {alteration && (
-        <Field label="Qué hay que ajustarle">
+        <Field label="Qué hay que ajustarle (obligatorio)">
           {(id) => <textarea id={id} autoFocus value={note} onChange={(e) => setNote(e.target.value)} />}
         </Field>
       )}
-      <Field label={alteration ? 'Costo del trabajo' : 'Precio'}>
+      <Field label={alteration ? 'Costo del trabajo (0 si no se cobra)' : 'Precio (0 si no se cobra)'}>
         {(id) => <input id={id} type="text" inputMode="decimal" className="money" autoComplete="off" value={price} onChange={(e) => setPrice(e.target.value)} />}
       </Field>
       {alteration
@@ -233,9 +228,7 @@ function LineForm({ title, kind, line, total, onClose, onSave }: {
           </div>
         )
         : <Field label="Nota (opcional)">{(id) => <textarea id={id} value={note} onChange={(e) => setNote(e.target.value)} />}</Field>}
-      {problem
-        ? <p className="muted">{problem}</p>
-        : <p className="muted">El total queda en <b className="mono">{money(total - (line?.price_cents ?? 0) + (cents ?? 0))}</b>.</p>}
+      {!incomplete && <p className="muted">El total queda en <b className="mono">{money(total - (line?.price_cents ?? 0) + (cents ?? 0))}</b>.</p>}
     </Dialog>
   )
 }
@@ -316,7 +309,7 @@ function PickItem({ total, onClose, onPick }: {
           }
         >
           {chosen.price_cents <= 0 && (
-            <Field label="Precio" hint="Este artículo no tiene precio en Inventario. Escríbelo aquí; vacío es $0.">
+            <Field label="Precio (no tiene en Inventario; vacío es $0)">
               {(id) => <input id={id} type="text" inputMode="decimal" className="money" autoFocus autoComplete="off" value={price} onChange={(e) => setPrice(e.target.value)} />}
             </Field>
           )}

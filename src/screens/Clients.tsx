@@ -15,11 +15,12 @@ import { PrintOverlay } from '../components/PrintOverlay'
 import type { PhotoKind } from '../lib/image'
 import { Field } from '../components/Field'
 import { Dialog } from '../components/Dialog'
+import { IconButton } from '../components/IconButton'
 import { Screen } from '../components/Screen'
 import { SESSION_KEY, LOST_REASONS } from './SalesSession'
 import { STAGE_LABEL } from './Tiles'
 import { RowDelete } from '../components/RowDelete'
-import { ContractLines, KindGrid, type ContractLine, type LineKind } from './ContractLines'
+import { ContractLines, type ContractLine } from './ContractLines'
 import { EditCustomer, StatusSelect, type ClientStatusOption } from './ClientStatus'
 import { PrintContrato } from './PrintContrato'
 import { PrintMedidas } from './PrintMedidas'
@@ -38,6 +39,7 @@ interface ClientRow {
   outcome: string | null; closed_at: string | null
   folio: string | null; contract_status: string | null; contract_session_id: number | null
   total_cents: number; paid_cents: number; balance_cents: number
+  unsigned: number; measured: number
 }
 
 const SOLD_STATUSES = new Set(['active', 'paid', 'delivered'])
@@ -64,8 +66,10 @@ const MEASURED_STAGES = new Set(['sheet_signed', 'terms', 'contract_printed', 's
 function clientStatus(row: ClientRow): ClientStatus {
   if (row.contract_status === 'delivered') return 'entregado'
   if (row.contract_status === 'active' || row.contract_status === 'paid') {
-    if (row.balance_cents <= 0) return 'completo'
+    if (row.total_cents > 0 && row.balance_cents <= 0) return 'completo'
     if (row.paid_cents > 0) return 'parcial'
+    // La ficha nace activa: sólo dice «firmado» cuando ya está la foto firmada.
+    if (row.unsigned) return row.measured ? 'medidas' : 'pendiente'
     return 'firmado'
   }
   const stage = row.session_stage === 'closed' ? row.closed_at_stage : row.session_stage
@@ -80,7 +84,7 @@ const COLS = [
 
 export function ClientsModule() {
   const navigate = useNavigate()
-  const [view, setView] = useState<{ at: 'list' } | { at: 'contract'; folio: string; add?: LineKind } | { at: 'new' } | { at: 'client'; id: number }>(() => {
+  const [view, setView] = useState<{ at: 'list' } | { at: 'contract'; folio: string } | { at: 'new' } | { at: 'client'; id: number }>(() => {
     const params = new URLSearchParams(window.location.search)
     const folio = params.get('folio')
     const cliente = params.get('cliente')
@@ -89,9 +93,9 @@ export function ClientsModule() {
     return { at: 'list' }
   })
 
-  if (view.at === 'contract') return <ContractView folio={view.folio} startWith={view.add ?? null} onBack={() => setView({ at: 'list' })} />
+  if (view.at === 'contract') return <ContractView folio={view.folio} onBack={() => setView({ at: 'list' })} />
   if (view.at === 'new') {
-    return <NewClient onBack={() => setView({ at: 'list' })} onCreated={(folio, add) => setView({ at: 'contract', folio, ...(add ? { add } : {}) })} />
+    return <NewClient onBack={() => setView({ at: 'list' })} onCreated={(folio) => setView({ at: 'contract', folio })} />
   }
   if (view.at === 'client') return <ClientDetail customerId={view.id} onBack={() => setView({ at: 'list' })} />
 
@@ -100,7 +104,7 @@ export function ClientsModule() {
       onBack={() => navigate('/')}
       onNew={() => setView({ at: 'new' })}
       onOpen={(row) => {
-        // Un borrador sin sesión se está armando en la ficha: ahí se sigue.
+        // Un borrador sin sesión es una ficha de antes: al abrirla se activa.
         const cardDraft = row.contract_status === 'draft' && row.contract_session_id === null
         if (row.folio && (cardDraft || SOLD_STATUSES.has(row.contract_status ?? ''))) setView({ at: 'contract', folio: row.folio })
         else setView({ at: 'client', id: row.customer_id })
@@ -250,50 +254,50 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
 }
 
 // ──────────────────────────────────────────────────────── clienta nueva ──
-/**
- * La ficha en blanco. Los datos la registran y abren su ficha en borrador, lista
- * para llenarse; tocar un concepto hace lo mismo y abre de una vez ese concepto.
- */
-function NewClient({ onBack, onCreated }: { onBack: () => void; onCreated: (folio: string, add?: LineKind) => void }) {
+/** La ficha en blanco: sus datos la registran y abren su ficha, lista para llenarse. */
+function NewClient({ onBack, onCreated }: { onBack: () => void; onCreated: (folio: string) => void }) {
   const form = useRef<HTMLFormElement>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function create(add?: LineKind) {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      const { folio } = await post<{ folio: string }>('/clients', readCustomer(form.current as HTMLFormElement))
-      onCreated(folio, add)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo guardar. Vuelve a intentar.')
-      setBusy(false)
-      // El aviso está arriba. Si es de un campo, `readCustomer` ya puso el cursor ahí.
-      window.scrollTo({ top: 0 })
-    }
-  }
-
   return (
     <Screen title="Clienta nueva" onBack={onBack} backLabel="Regresar a la búsqueda">
       <div className="wrap">
         <form ref={form} className="panel" onSubmit={(e) => e.preventDefault()}>
-          <h3 style={{ marginBottom: 'var(--space-6)' }}>Datos de la clienta</h3>
-          {error && <p className="err" role="alert">{error}</p>}
+          <h3 className="panel__title">Datos</h3>
           <CustomerFields />
           <div className="panel-actions">
-            <button type="button" className="btn-main" disabled={busy} onClick={() => void create()}>
-              {busy ? 'Guardando…' : 'Guardar y abrir su ficha'}
-            </button>
+            <ActionButton onAction={async () => {
+              const { folio } = await post<{ folio: string }>('/clients', readCustomer(form.current as HTMLFormElement))
+              onCreated(folio)
+            }}>
+              Guardar y abrir su ficha
+            </ActionButton>
           </div>
         </form>
-        <div className="panel">
-          <h3 style={{ marginBottom: 'var(--space-6)' }}>Lo que se lleva</h3>
-          <p className="muted">Con sus datos completos ya puedes agregar. Vestidos y accesorios están en «Artículo del inventario».</p>
-          <KindGrid disabled={busy} onPick={(kind) => void create(kind)} />
-        </div>
       </div>
     </Screen>
+  )
+}
+
+/** El primer bloque de una ficha: sus datos en columna y «Editar» abajo a la derecha. */
+function DatosPanel({ rows, customerId, statusId, statuses, onStatus, onEdit }: {
+  rows: [string, string][]; customerId?: number; statusId: number | null
+  statuses: ClientStatusOption[]; onStatus: () => void; onEdit: () => void
+}) {
+  return (
+    <div className="panel">
+      <h3 className="panel__title">Datos</h3>
+      <dl className="datos">
+        {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        {customerId !== undefined && (
+          <div>
+            <dt>Estado</dt>
+            <dd><StatusSelect key={`${customerId}:${statusId}`} customerId={customerId} value={statusId} statuses={statuses} onChanged={onStatus} /></dd>
+          </div>
+        )}
+      </dl>
+      {customerId !== undefined && (
+        <div className="datos__foot"><button type="button" className="btn-link" onClick={onEdit}>Editar</button></div>
+      )}
+    </div>
   )
 }
 
@@ -322,7 +326,7 @@ interface Detail {
 
 const METHOD_LABEL: Record<string, string> = { cash: 'Efectivo', transfer: 'Transferencia', points: 'Puntos' }
 
-function ContractView({ folio, startWith = null, onBack }: { folio: string; startWith?: LineKind | null; onBack: () => void }) {
+function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) {
   const { me } = useSession()
   const navigate = useNavigate()
   const [detail, setDetail] = useState<Detail | null>(null)
@@ -353,9 +357,6 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
   }, [folio])
 
   useEffect(() => { void load() }, [load])
-  // Se abre una sola vez: al volver de imprimir ya no toca.
-  const [first, setFirst] = useState(startWith)
-  useEffect(() => { if (detail) setFirst(null) }, [detail])
   useEffect(() => {
     void get<{ statuses: ClientStatusOption[] }>('/clients/statuses').then(({ data }) => setStatuses(data.statuses)).catch(() => undefined)
   }, [])
@@ -380,7 +381,8 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
   const bride = `${detail.customer?.name ?? ''} ${detail.customer?.apellido ?? ''}`.trim()
   const cents = parseMoney(amount) ?? 0
   const planned = next?.remaining_cents ?? 0
-  const settled = !next && detail.ledger.balance_cents <= 0
+  // Sin nada cobrado todavía no está liquidada: se le puede recibir un anticipo.
+  const settled = !next && detail.ledger.total_cents > 0 && detail.ledger.balance_cents <= 0
   // Con puntos no hay foto: el comprobante es el movimiento de puntos. Sólo
   // pesos completos (1 punto = $1) y nunca más de lo que tiene.
   const pointsBalance = points ?? detail.points_balance
@@ -392,20 +394,19 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
   const canPay = !settled && cents > 0 && (method !== 'points' || pointsProblem === null)
 
   const signed = ['active', 'paid', 'delivered'].includes(detail.contract.status)
-  // Borrador hecho en la ficha: todo se puede cambiar y todavía no es venta.
-  const draft = detail.contract.status === 'draft'
-  const cardDraft = draft && detail.contract.session_id === null
+  // Se lleva en la ficha, sin sesión de venta.
+  const card = detail.contract.session_id === null && detail.contract.imported === 0
   const docOf = (kind: string) => detail.documents.find((d) => d.kind === kind && !d.label)
   const named = detail.documents.filter((d) => d.label)
   const receipts = detail.documents.filter((d) => d.kind === 'receipt')
 
-  // Item 15: cada dato con su etiqueta — antes era una sola línea de puntos sin
-  // decir cuál era el teléfono, cuál la boda y cuál el folio.
-  const infoParts = [
-    detail.customer?.phone && `Tel: ${formatPhoneMX(detail.customer.phone)}`,
-    detail.customer?.wedding_date && `Fecha de boda: ${dateMX(detail.customer.wedding_date)}`,
-    `Contrato: ${detail.contract.folio}`,
-  ].filter(Boolean)
+  const facts: [string, string][] = [
+    ['Nombre', bride || 'Sin nombre'],
+    ['Teléfono', detail.customer?.phone ? formatPhoneMX(detail.customer.phone) : '—'],
+    ['Fecha del evento', detail.customer?.wedding_date ? dateMX(detail.customer.wedding_date) : '—'],
+    ['Contrato', detail.contract.folio],
+    ...(detail.contract.imported === 1 ? [['Origen', 'Histórico, del libro de pagos'] as [string, string]] : []),
+  ]
 
   if (printing) {
     return (
@@ -426,44 +427,22 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
       closeLabel="Ir al inicio"
     >
       <div className="wrap">
-        <div className="panel">
-          {draft && (
-            <p className="pill pill--brass" style={{ marginBottom: 'var(--space-8)' }}>
-              Borrador · se vuelve venta y se descuenta del inventario al activar el contrato
-            </p>
-          )}
-          {detail.contract.imported === 1 && (
-            <p className="pill pill--brass" style={{ marginBottom: 'var(--space-8)' }}>
-              Contrato histórico, importado del libro de pagos · sus abonos no tienen comprobante
-            </p>
-          )}
-          <div className="client-info">
-            <p className="muted" style={{ margin: 0 }}>{infoParts.join(' · ')}</p>
-            {detail.customer && <button type="button" className="btn-link btn-link--small" onClick={() => setDialog('customer')}>Editar datos</button>}
-          </div>
-          {detail.customer && (
-            <div className="client-info client-info--status">
-              <span className="muted">Estado</span>
-              <StatusSelect
-                key={`${detail.customer.id}:${detail.customer.status_id}`}
-                customerId={detail.customer.id} value={detail.customer.status_id} statuses={statuses}
-                onChanged={() => void load()}
-              />
-            </div>
-          )}
-        </div>
+        <DatosPanel
+          rows={facts} customerId={detail.customer?.id} statusId={detail.customer?.status_id ?? null}
+          statuses={statuses} onStatus={() => void load()} onEdit={() => setDialog('customer')}
+        />
 
         <div className="panel">
           <ContractLines
             folio={detail.contract.folio} lines={detail.lines} total={detail.ledger.total_cents}
-            editable={signed || draft} draft={draft} startWith={first} onChange={saved}
-            title={draft ? 'Lo que se lleva' : undefined}
+            editable={signed} card={card} onChange={saved}
+            title={card ? 'Lo que se lleva' : undefined}
           />
           <ContractTotal
             folio={detail.contract.folio}
             total={detail.ledger.total_cents}
             paid={detail.ledger.paid_cents}
-            canAdjust={signed || cardDraft}
+            canAdjust={signed}
             onDone={saved}
           />
         </div>
@@ -473,12 +452,12 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
         <div className="panel">
           <div className="inv-head" style={{ marginBottom: 'var(--space-6)' }}>
             <h3 style={{ margin: 0 }}>Plan de pago{detail.contract.plan_name ? ` · ${detail.contract.plan_name}` : ''}</h3>
-            {(signed || draft) && (
+            {signed && (
               <button type="button" className="btn-quiet" onClick={() => setDialog('plan')}>{detail.contract.plan_name ? 'Cambiar plan' : 'Armar plan'}</button>
             )}
           </div>
           {detail.ledger.coverage.length === 0 && <p className="muted">Sin plan de pago registrado.</p>}
-          <table className="sched">
+          {detail.ledger.coverage.length > 0 && <table className="sched">
             <thead><tr><th>Pago</th><th>Vence</th><th>Monto</th><th>Estado</th></tr></thead>
             <tbody>
               {detail.ledger.coverage.map((row, i) => {
@@ -507,7 +486,7 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
                 )
               })}
             </tbody>
-          </table>
+          </table>}
 
           <p className="big-figure">
             Saldo: <span className="mono">{money(detail.ledger.balance_cents)}</span>
@@ -515,9 +494,9 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
 
           {detail.ledger.overdue.length > 0 && detail.late_fee && me?.role === 'owner' && (
             <p className="note">
-              Recargo que permite el contrato: perder el descuento ({money(detail.late_fee.lose_discount_cents)}) o{' '}
+              Recargo posible: perder el descuento ({money(detail.late_fee.lose_discount_cents)}) o{' '}
               {money(detail.late_fee.monthly_fee_cents)} por {detail.late_fee.months_overdue}{' '}
-              {detail.late_fee.months_overdue === 1 ? 'mes' : 'meses'}. Lo aprueba la dueña; no se aplica solo.
+              {detail.late_fee.months_overdue === 1 ? 'mes' : 'meses'}.
             </p>
           )}
 
@@ -528,16 +507,14 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
           )}
         </div>
 
-        {draft ? (
-          <ActivateContract detail={detail} onPrint={() => setPrinting('contrato')} onChange={load} onDone={() => saved('Contrato activo. Ya se pueden registrar pagos.')} />
-        ) : settled ? (
+        {settled ? (
           <div className="panel"><p className="state">Contrato liquidado.</p></div>
         ) : (
           <div className="panel">
             <h3 style={{ marginBottom: 'var(--space-8)' }}>Nuevo pago</h3>
 
             <div className="two">
-              <Field label="Monto recibido" hint="Acepta cualquier cifra: nunca se rechaza dinero que la novia ya entregó.">
+              <Field label="Monto recibido">
                 {(id) => (
                   <input
                     id={id} type="text" inputMode="decimal" className="money"
@@ -577,7 +554,7 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
 
             {method === 'points' ? (
               <p className={pointsProblem ? 'state late' : 'state'}>
-                {pointsProblem ?? `Se descuentan ${(cents / 100).toLocaleString('es-MX')} puntos. Quedan ${(pointsBalance - cents / 100).toLocaleString('es-MX')}. No hace falta foto.`}
+                {pointsProblem ?? `Se descuentan ${(cents / 100).toLocaleString('es-MX')} puntos. Quedan ${(pointsBalance - cents / 100).toLocaleString('es-MX')}.`}
               </p>
             ) : (
             <div className="field">
@@ -622,8 +599,8 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
                   const left = detail.ledger.balance_cents - cents
                   await load()
                   setToast(
-                    left > 0
-                      ? `Pago de ${money(cents)} registrado. Saldo ${money(left)}.`
+                    left > 0 || detail.ledger.total_cents === 0
+                      ? `Pago de ${money(cents)} registrado.${left > 0 ? ` Saldo ${money(left)}.` : ''}`
                       : `Pago de ${money(cents)} registrado. Contrato liquidado.`,
                   )
                   window.setTimeout(() => setToast(null), 5000)
@@ -698,15 +675,11 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
         <div className="panel">
           <div className="inv-head" style={{ marginBottom: 'var(--space-8)' }}>
             <h3 style={{ margin: 0 }}>Documentos</h3>
-            <div className="row">
-              <button type="button" className="btn-link btn-link--small" onClick={() => setPrinting('medidas')}>Imprimir hoja de medidas</button>
-              <button type="button" className="btn-link btn-link--small" onClick={() => setPrinting('contrato')}>Imprimir contrato</button>
-              <button type="button" className="btn-quiet" onClick={() => setDialog('document')}>Agregar documento</button>
-            </div>
+            <button type="button" className="btn-quiet" onClick={() => setDialog('document')}>Agregar<span className="wide-only"> documento</span></button>
           </div>
           <div className="docs">
-            <DocCard label="Hoja de medidas" doc={docOf('measurement_sheet')} kind="measurement_sheet" contractId={detail.contract.id} onUploaded={load} />
-            <DocCard label="Contrato" doc={docOf('contract')} kind="contract" contractId={detail.contract.id} onUploaded={load} />
+            <DocCard label="Hoja de medidas" doc={docOf('measurement_sheet')} kind="measurement_sheet" contractId={detail.contract.id} onUploaded={load} onPrint={() => setPrinting('medidas')} />
+            <DocCard label="Contrato" doc={docOf('contract')} kind="contract" contractId={detail.contract.id} onUploaded={load} onPrint={() => setPrinting('contrato')} />
             <DocCard label="Ajustes de medidas" doc={docOf('adjustments')} kind="adjustments" contractId={detail.contract.id} onUploaded={load} />
             <DocCard label="Entrega del vestido" doc={docOf('delivery')} kind="delivery" contractId={detail.contract.id} onUploaded={load} />
             {named.map((doc) => (
@@ -751,40 +724,6 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
   )
 }
 
-/** Lo último del borrador: imprimir, tomar la foto del contrato firmado y activarlo. */
-function ActivateContract({ detail, onPrint, onChange, onDone }: {
-  detail: Detail; onPrint: () => void; onChange: () => Promise<void>; onDone: () => Promise<void>
-}) {
-  const photo = detail.documents.some((d) => d.kind === 'contract' && !d.label)
-  const planned = detail.contract.plan_name !== null
-    && detail.installments.reduce((n, i) => n + i.amount_cents, 0) === detail.contract.total_cents
-  const missing = [
-    detail.lines.length === 0 && 'agregar lo que se lleva',
-    !planned && 'armar el plan de pago',
-    !photo && 'la foto del contrato firmado',
-  ].filter(Boolean)
-  return (
-    <div className="panel">
-      <div className="inv-head" style={{ marginBottom: 'var(--space-6)' }}>
-        <h3 style={{ margin: 0 }}>Activar el contrato</h3>
-        <button type="button" className="btn-quiet" onClick={onPrint}>Imprimir contrato</button>
-      </div>
-      {photo
-        ? <p className="state">Foto del contrato firmado guardada.</p>
-        : <PhotoCapture kind="contract" contractId={detail.contract.id} label="Tomar foto del contrato" hideIdleLabel onUploaded={onChange} />}
-      <div className="panel-actions panel-actions--stack">
-        <ActionButton
-          disabled={missing.length > 0} done="Contrato activo"
-          onAction={async () => { await post(`/contracts/${encodeURIComponent(detail.contract.folio)}/sign`); await onDone() }}
-        >
-          Activar el contrato
-        </ActionButton>
-        {missing.length > 0 && <p className="muted">Falta: {missing.join(', ')}.</p>}
-      </div>
-    </div>
-  )
-}
-
 /** El plan de esta clienta, en cualquier momento. Los abonos ya hechos se quedan. */
 function EditPlan({ detail, onClose, onSaved }: { detail: Detail; onClose: () => void; onSaved: () => Promise<void> }) {
   const [draft, setDraft] = useState(() => planFrom(detail.installments))
@@ -793,7 +732,7 @@ function EditPlan({ detail, onClose, onSaved }: { detail: Detail; onClose: () =>
   const belowPaid = total < detail.ledger.paid_cents
   return (
     <Dialog
-      title="Plan de pago" onCancel={onClose} closeLabel="Cancelar" big
+      title={detail.ledger.paid_cents > 0 ? `Plan de pago (incluye los ${money(detail.ledger.paid_cents)} ya pagados)` : 'Plan de pago'} onCancel={onClose} closeLabel="Cancelar" big
       actions={
         <>
           <button type="button" className="btn-quiet" onClick={onClose}>Cancelar</button>
@@ -809,12 +748,6 @@ function EditPlan({ detail, onClose, onSaved }: { detail: Detail; onClose: () =>
         </>
       }
     >
-      {detail.contract.status !== 'draft' && (
-        <p className="lede">
-          Son todos los pagos del contrato, también los que ya hizo. Lo pagado ({money(detail.ledger.paid_cents)}) se acomoda
-          sobre el plan nuevo, del primer pago en adelante.
-        </p>
-      )}
       <PlanBuilder
         total={total} draft={draft} onChange={setDraft}
         weddingDate={detail.customer?.wedding_date ?? null} minDays={detail.store?.min_days_before_wedding ?? 0}
@@ -833,7 +766,7 @@ function AddDocument({ contractId, onClose, onUploaded }: { contractId: number; 
       title="Agregar documento" onCancel={onClose} closeLabel="Cerrar" narrow
       actions={count > 0 ? <button type="button" className="btn-main" onClick={onClose}>Terminar</button> : undefined}
     >
-      <Field label="Nombre del documento" hint="Por ejemplo: INE, guía de envío, segunda prueba.">
+      <Field label="Nombre del documento (INE, guía de envío…)">
         {(id) => <input id={id} type="text" autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />}
       </Field>
       {name.trim() !== '' && (
@@ -854,7 +787,7 @@ function AddDocument({ contractId, onClose, onUploaded }: { contractId: number; 
  * nombre del documento una segunda vez (antes «Pendiente · Ajustes de
  * medidas» iba seguido de «Ajustes de medidas» otra vez, renglón por medio).
  */
-function DocCard({ label, doc, kind, contractId, onUploaded, note, onRemove }: {
+function DocCard({ label, doc, kind, contractId, onUploaded, note, onRemove, onPrint }: {
   label: string
   doc?: { id: string; created_at: string }
   kind?: PhotoKind
@@ -862,33 +795,23 @@ function DocCard({ label, doc, kind, contractId, onUploaded, note, onRemove }: {
   onUploaded?: (fileId: string) => void | Promise<void>
   note?: string
   onRemove?: () => Promise<void>
+  /** La hoja en blanco se imprime desde su propia tarjeta. */
+  onPrint?: () => void
 }) {
-  if (doc && onRemove) {
-    return (
-      <div className="doc-card doc-card--done">
-        <span className="doc-card__status">Completado</span>
-        <a className="doc-card__name" href={`/api/files/${doc.id}`} target="_blank" rel="noopener noreferrer">{label}</a>
-        <span className="doc-card__date">{dateMX(doc.created_at.slice(0, 10))}</span>
-        <ActionButton className="btn-link btn-link--small" confirm={`¿Quitar «${label}»? La foto se borra.`} onAction={onRemove}>Quitar</ActionButton>
-      </div>
-    )
-  }
-  if (doc) {
-    return (
-      <a className="doc-card doc-card--done" href={`/api/files/${doc.id}`} target="_blank" rel="noopener noreferrer">
-        <span className="doc-card__status">Completado</span>
-        <span className="doc-card__name">{label}</span>
-        <span className="doc-card__date">{note || dateMX(doc.created_at.slice(0, 10))}</span>
-      </a>
-    )
-  }
   return (
-    <div className="doc-card doc-card--pending">
-      <span className="doc-card__status">Pendiente</span>
-      <span className="doc-card__name">{label}</span>
-      {kind && contractId !== undefined && onUploaded && (
+    <div className={`doc-card ${doc ? 'doc-card--done' : 'doc-card--pending'}${onPrint ? ' doc-card--print' : ''}`}>
+      <span className="doc-card__status">{doc ? 'Completado' : 'Pendiente'}</span>
+      {doc
+        ? <a className="doc-card__name" href={`/api/files/${doc.id}`} target="_blank" rel="noopener noreferrer">{label}</a>
+        : <span className="doc-card__name">{label}</span>}
+      {doc && <span className="doc-card__date">{note || dateMX(doc.created_at.slice(0, 10))}</span>}
+      {!doc && kind && contractId !== undefined && onUploaded && (
         <PhotoCapture kind={kind} contractId={contractId} label="Tomar foto" onUploaded={onUploaded} hideIdleLabel />
       )}
+      {doc && onRemove && (
+        <ActionButton className="btn-link btn-link--small" confirm={`¿Quitar «${label}»? La foto se borra.`} onAction={onRemove}>Quitar</ActionButton>
+      )}
+      {onPrint && <IconButton kind="print" label={`Imprimir: ${label}`} onClick={onPrint} />}
     </div>
   )
 }
@@ -942,33 +865,25 @@ function ClientDetail({ customerId, onBack }: { customerId: number; onBack: () =
     navigate('/sesion')
   }
 
-  const infoParts = [
-    customer.phone && `Tel: ${formatPhoneMX(customer.phone)}`,
-    customer.wedding_date && `Fecha de boda: ${dateMX(customer.wedding_date)}`,
-    `Registrada: ${dateMX(localDate(customer.created_at))}`,
-  ].filter(Boolean)
+  const facts: [string, string][] = [
+    ['Nombre', bride || 'Sin nombre'],
+    ['Teléfono', customer.phone ? formatPhoneMX(customer.phone) : '—'],
+    ['Fecha del evento', customer.wedding_date ? dateMX(customer.wedding_date) : '—'],
+    ['Registrada', dateMX(localDate(customer.created_at))],
+  ]
 
   return (
     <Screen title={bride || 'Sin nombre'} onBack={onBack} backLabel="Regresar a la búsqueda" onClose={() => navigate('/')} closeLabel="Ir al inicio">
       <div className="wrap">
-        <div className="panel">
-          <div className="client-info">
-            <p className="muted" style={{ margin: 0 }}>{infoParts.join(' · ')}</p>
-            <button type="button" className="btn-link btn-link--small" onClick={() => setEditing(true)}>Editar datos</button>
-          </div>
-          <div className="client-info client-info--status">
-            <span className="muted">Estado</span>
-            <StatusSelect
-              key={`${customer.id}:${customer.status_id}`}
-              customerId={customer.id} value={customer.status_id} statuses={data.statuses} onChanged={() => void load()}
-            />
-          </div>
-        </div>
+        <DatosPanel
+          rows={facts} customerId={customer.id} statusId={customer.status_id}
+          statuses={data.statuses} onStatus={() => void load()} onEdit={() => setEditing(true)}
+        />
 
         <div className="panel">
           <div className="inv-head" style={{ marginBottom: 'var(--space-6)' }}>
             <h3 style={{ margin: 0 }}>Lo que vio</h3>
-            {resumable && <button type="button" className="btn-quiet" onClick={resume}>Agregar</button>}
+            {resumable && <button type="button" className="btn-quiet" onClick={resume}>Continuar su sesión</button>}
           </div>
           {favorites.length === 0 && <p className="muted">No marcó ningún favorito.</p>}
           <div className="hist">
@@ -979,12 +894,6 @@ function ClientDetail({ customerId, onBack }: { customerId: number; onBack: () =
               </div>
             ))}
           </div>
-          {resumable && (
-            <p className="lede" style={{ margin: 'var(--space-8) 0 0' }}>
-              Su sesión sigue abierta, en «{STAGE_LABEL[session.stage] ?? session.stage}». «Agregar» la retoma justo ahí,
-              con su carrito intacto, en vez de empezar una nueva.
-            </p>
-          )}
         </div>
 
         {session && session.closed_at && (

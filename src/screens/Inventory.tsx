@@ -190,13 +190,6 @@ export function Inventory() {
           ))}
         </div>
 
-        {review && (
-          <p className="lede">
-            Estos entraron del catálogo sin algún dato. Ábrelos y completa lo que traen marcado como «falta».
-            Se pueden vender aunque les falte algo.
-          </p>
-        )}
-
         <p className="muted filter-note">
           {`${shown.length} de ${items.length} artículos`}
           {filtered && <button type="button" className="btn-link btn-link--small" onClick={clear}>Quitar filtros</button>}
@@ -380,7 +373,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
         ? <p className="pill pill--clay" style={{ display: 'block', textAlign: 'center', margin: '0 0 var(--space-10)' }}>{quantityProblem}</p>
         : !item.available && (
           <p className="pill pill--brass" style={{ display: 'block', textAlign: 'center', margin: '0 0 var(--space-10)' }}>
-            No quedan existencias. Se puede vender de todos modos: la cantidad queda en negativo hasta que la corrijas.
+            No quedan existencias.
           </p>
         )}
 
@@ -391,7 +384,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
               itemId={item.id}
               alt={item.name}
             />
-            {isOwner ? (
+            {isOwner && (
               <div style={{ marginTop: 'var(--space-8)' }}>
                 <label>Fotos</label>
                 <PhotoSet
@@ -405,17 +398,13 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
                   }}
                 />
               </div>
-            ) : (
-              <p className="muted" style={{ fontSize: 'var(--text-label)', margin: 'var(--space-6) 0 0' }}>
-                Así la reconoce en el rack.
-              </p>
             )}
           </div>
           <div>
             {isOwner ? (
               <>
                 <div className="f3">
-                  <Field label="Código" marked={missing.has('code')} hint={missing.has('code') ? 'El catálogo no traía código. Pon el tuyo: p139, A12, s14.' : undefined}>
+                  <Field label="Código (p139, A12, s14…)" marked={missing.has('code')}>
                     {(id) => <input id={id} type="text" value={form.code} onChange={set('code')} />}
                   </Field>
                   <Field label="Modelo" marked={missing.has('name')}>{(id) => <input id={id} type="text" value={form.name} onChange={set('name')} />}</Field>
@@ -429,7 +418,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
                 <div className="f3">
                   <Field label="Precio de venta" marked={missing.has('price')}>{(id) => <input id={id} type="text" inputMode="decimal" value={form.price} onChange={set('price')} />}</Field>
                   <Field label="Costo">{(id) => <input id={id} type="text" inputMode="decimal" value={form.cost} onChange={set('cost')} />}</Field>
-                  <Field label="Cantidad" marked={missing.has('quantity')} invalid={negative} hint="Obligatoria. Cada venta firmada descuenta uno; lo demás se cambia aquí, a mano.">
+                  <Field label="Cantidad (cada venta descuenta uno)" marked={missing.has('quantity')} invalid={negative}>
                     {(id) => <input id={id} type="number" inputMode="numeric" min={0} step={1} value={form.quantity} onChange={set('quantity')} />}
                   </Field>
                 </div>
@@ -454,7 +443,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
                 <Info label="Color" value={item.color ?? '—'} />
                 <Info label="Tipo" value={KIND_LABEL[item.kind]} />
                 <Info label="Precio de venta" value={missing.has('price') ? 'falta' : money(item.price_cents)} />
-                <Field label="Cantidad" marked={missing.has('quantity')} invalid={negative} hint="Es lo único que puedes cambiar de un artículo ya guardado.">
+                <Field label="Cantidad" marked={missing.has('quantity')} invalid={negative}>
                   {(id) => <input id={id} type="number" inputMode="numeric" min={0} step={1} value={form.quantity} onChange={set('quantity')} />}
                 </Field>
                 <Info label="Fecha de ingreso" value={dateMX(item.intake_date)} />
@@ -506,9 +495,6 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
                     Guardar cantidad
                   </ActionButton>
                 </div>
-                <p className="muted" style={{ fontSize: 'var(--text-label)', marginTop: 'var(--space-6)' }}>
-                  Solo la dueña puede editar el resto de la ficha o eliminar el artículo.
-                </p>
               </>
             )}
         </div>
@@ -569,7 +555,7 @@ function AddItem({ isOwner, onClose, onAdded }: { isOwner: boolean; onClose: () 
         <Field label="Color">{(id) => <input id={id} type="text" value={form.color} onChange={set('color')} />}</Field>
       </div>
       <div className="f3">
-        <Field label="Código" hint="Tu nomenclatura: p139, s14, A12, mantilla 039" invalid={missingCode}>
+        <Field label="Código (p139, A12, s14…)" invalid={missingCode}>
           {(id) => <input id={id} type="text" value={form.code} onChange={set('code')} />}
         </Field>
         <Field label="Precio de venta" invalid={missingPrice}>{(id) => <input id={id} type="text" inputMode="decimal" value={form.price} onChange={set('price')} />}</Field>
@@ -578,7 +564,7 @@ function AddItem({ isOwner, onClose, onAdded }: { isOwner: boolean; onClose: () 
           : <Field label="Costo">{(id) => <input id={id} type="text" value="Solo la dueña" disabled style={{ opacity: .5 }} />}</Field>}
       </div>
       <div className="f3">
-        <Field label="Cantidad" hint="Cuántos entran al inventario ahora mismo" invalid={missingQuantity}>
+        <Field label="Cantidad" invalid={missingQuantity}>
           {(id) => <input id={id} type="number" inputMode="numeric" min={0} step={1} value={form.quantity} onChange={set('quantity')} />}
         </Field>
       </div>
@@ -590,7 +576,7 @@ function AddItem({ isOwner, onClose, onAdded }: { isOwner: boolean; onClose: () 
         novia ve en el kiosco.
       */}
       <div className={`field${missingPhoto ? ' field--invalid' : ''}`}>
-        <label>Fotos <span className="muted">· la principal es la que se ve en el kiosco</span>{missingPhoto && <span className="falta falta--invalid">obligatorio</span>}</label>
+        <label>Fotos (la principal es la que se ve en el kiosco){missingPhoto && <span className="falta falta--invalid">obligatorio</span>}</label>
         <PhotoSet photos={photos} primary={primary} onChange={(next, mark) => { setPhotos(next); setPrimary(mark) }} />
       </div>
 

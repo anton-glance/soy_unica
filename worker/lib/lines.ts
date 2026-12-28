@@ -31,10 +31,10 @@ export interface LineBody {
   kind?: string; item_id?: number; description?: string; price_cents?: number; note?: string | null; file_ids?: string[]
 }
 
-interface ContractRef { id: number; folio: string; status: string; total_cents: number; session_id: number | null }
+interface ContractRef { id: number; folio: string; status: string; total_cents: number; session_id: number | null; imported: number; customer_id: number | null; signed_total_cents: number | null }
 
-/** El borrador que se arma en la ficha de la clienta, sin sesión de venta. */
-export const isCardDraft = (c: { status: string; session_id: number | null }): boolean => c.status === 'draft' && c.session_id === null
+/** El contrato que se lleva en la ficha de la clienta, sin sesión de venta. Nace activo. */
+export const isCard = (c: { session_id: number | null; imported: number }): boolean => c.session_id === null && c.imported === 0
 
 const EDITABLE = ['draft', 'active', 'paid', 'delivered']
 
@@ -111,6 +111,7 @@ export async function addLine(db: D1Database, session: Session, contract: Contra
   const kind = body.kind as LineInputKind
   if (!LINE_INPUT_KINDS.includes(kind)) throw badRequest('Escoge qué quieres agregar.')
   const draft = contract.status === 'draft'
+  const card = isCard(contract)
   const now = nowIso()
   const note = String(body.note ?? '').trim().slice(0, 2000) || null
 
@@ -123,9 +124,9 @@ export async function addLine(db: D1Database, session: Session, contract: Contra
       db, `SELECT id, code, name, kind, price_cents FROM items WHERE id = ? AND store_id = ? AND deleted_at IS NULL`, Number(body.item_id), session.store)
     if (!item) throw notFound('No se encontró ese artículo.')
     itemId = item.id
-    // En la ficha nueva, el primer vestido es «el vestido» del contrato: el que
+    // En la ficha, el primer vestido es «el vestido» del contrato: el que
     // sale en la hoja de medidas y en el texto. Los demás van como un renglón más.
-    lineKind = isCardDraft(contract) && item.kind === 'dress' && !(await hasDress(db, contract.id)) ? 'dress' : 'accessory'
+    lineKind = card && item.kind === 'dress' && !(await hasDress(db, contract.id)) ? 'dress' : 'accessory'
     description = `${item.name} (${item.code})`
     // Sin precio en el inventario, vale el que se escribió aquí (o cero).
     if (item.price_cents > 0) price = item.price_cents
@@ -145,10 +146,12 @@ export async function addLine(db: D1Database, session: Session, contract: Contra
     stmt(db,
       `INSERT INTO contract_items (contract_id, item_id, description, price_cents, line_kind, sort, added_at, note)
        SELECT ?1, ?2, ?3, ?4, ?5, IFNULL(MAX(sort), 0) + 1, ?6, ?7 FROM contract_items WHERE contract_id = ?1`,
-      contract.id, itemId, description, price, lineKind, draft ? null : now, note),
+      contract.id, itemId, description, price, lineKind, draft || card ? null : now, note),
     ...attachStmts(db, contract.id, files, lineIdSql),
     ...totalStmts(db, contract.id, price, now),
     ...(await rescheduleStmts(db, contract.id, contract.total_cents + price)),
+    // Con lo primero que se le cobra, la ficha ya cuenta como venta.
+    ...(card ? cardSaleStmts(db, contract, session.userId, session.store, now) : []),
     ...(draft ? [] : [auditStmt(db, { session, entity: 'contract', entityId: contract.id, action: 'line_added', after: { kind: lineKind, description, price_cents: price, note } })]),
   ])
 }
@@ -189,7 +192,7 @@ export async function editLine(db: D1Database, session: Session, contract: Contr
 export async function removeLine(db: D1Database, session: Session, contract: ContractRef, lineId: number): Promise<string[]> {
   assertEditable(contract)
   const line = await loadLine(db, contract.id, lineId)
-  if (line.line_kind === 'dress' && !isCardDraft(contract)) throw badRequest('El vestido del contrato no se puede quitar.')
+  if (line.line_kind === 'dress' && !isCard(contract)) throw badRequest('El vestido del contrato no se puede quitar.')
   await assertCoversPaid(db, contract.id, contract.total_cents - line.price_cents)
   const files = (await all<{ file_id: string }>(db, `SELECT file_id FROM contract_item_files WHERE contract_item_id = ?`, line.id)).map((f) => f.file_id)
   const now = nowIso()
@@ -203,6 +206,7 @@ export async function removeLine(db: D1Database, session: Session, contract: Con
           WHERE ci.contract_id = ? AND i.kind = 'dress' ORDER BY ci.sort, ci.id LIMIT 1)`, contract.id)] : []),
     ...totalStmts(db, contract.id, -line.price_cents, now),
     ...(await rescheduleStmts(db, contract.id, contract.total_cents - line.price_cents)),
+    ...(isCard(contract) ? cardUnsaleStmts(db, contract) : []),
     ...(contract.status === 'draft' ? [] : [auditStmt(db, { session, entity: 'contract', entityId: contract.id, action: 'line_removed',
       after: { kind: line.line_kind, description: line.description, price_cents: line.price_cents, note: line.note } })]),
   ])
@@ -214,5 +218,68 @@ function detachStmts(db: D1Database, lineId: number, ids: string[]): D1PreparedS
   return ids.flatMap((id) => [
     stmt(db, `DELETE FROM contract_item_files WHERE contract_item_id = ? AND file_id = ?`, lineId, id),
     stmt(db, `UPDATE files SET contract_id = NULL WHERE id = ?`, id),
+  ])
+}
+
+/**
+ * Los reportes cuentan las ventas por sesión. Lo que se vende desde la ficha no
+ * pasó por ninguna, así que deja la suya, ya cerrada y ganada, con el primer
+ * cobro; después sólo se le suman los artículos nuevos. Va después de escribir
+ * el renglón. Repetirlo no duplica nada.
+ */
+export function cardSaleStmts(db: D1Database, contract: { id: number; folio: string }, userId: number, store: string, now: string): D1PreparedStatement[] {
+  const its = `(SELECT id FROM kiosk_sessions WHERE contract_id = ${Number(contract.id)})`
+  return [
+    stmt(db,
+      `INSERT INTO kiosk_sessions (store_id, device_label, opened_by, opened_at, stage, closed_at_stage, closed_at, outcome, reason, customer_id, contract_id)
+       SELECT ?, 'Ficha de la clienta', ?, ?, 'closed', 'signed', ?, 'won', 'Venta desde la ficha', customer_id, id
+         FROM contracts WHERE id = ? AND NOT EXISTS (SELECT 1 FROM kiosk_sessions k WHERE k.contract_id = contracts.id)`,
+      store, userId, now, now, contract.id),
+    stmt(db,
+      `INSERT INTO session_events (session_id, stage, detail)
+       SELECT k.id, 'signed', ? FROM kiosk_sessions k WHERE k.contract_id = ? AND NOT EXISTS (SELECT 1 FROM session_events e WHERE e.session_id = k.id)`,
+      `${contract.folio} · desde la ficha`, contract.id),
+    stmt(db, `UPDATE contracts SET signed_at = ? WHERE id = ? AND signed_at IS NULL`, now, contract.id),
+    stmt(db,
+      `INSERT OR IGNORE INTO session_selections (session_id, item_id, line_kind)
+       SELECT ${its}, item_id, line_kind FROM contract_items WHERE contract_id = ? AND item_id IS NOT NULL ORDER BY sort`, contract.id),
+  ]
+}
+
+/** Lo que se quitó de la ficha sale del reporte; si ya no queda nada, tampoco hay venta. */
+function cardUnsaleStmts(db: D1Database, contract: ContractRef): D1PreparedStatement[] {
+  const its = `(SELECT id FROM kiosk_sessions WHERE contract_id = ${Number(contract.id)})`
+  const empty = `(SELECT total_cents FROM contracts WHERE id = ${Number(contract.id)}) = 0
+     AND NOT EXISTS (SELECT 1 FROM contract_items WHERE contract_id = ${Number(contract.id)})`
+  return [
+    stmt(db, `DELETE FROM session_selections WHERE session_id = ${its}`),
+    stmt(db,
+      `INSERT OR IGNORE INTO session_selections (session_id, item_id, line_kind)
+       SELECT ${its}, item_id, line_kind FROM contract_items WHERE contract_id = ? AND item_id IS NOT NULL ORDER BY sort`, contract.id),
+    // Una que sí se firmó antes, con su foto, se queda como estaba.
+    ...(contract.signed_total_cents === null ? [
+      stmt(db, `DELETE FROM session_events WHERE session_id = ${its} AND ${empty}`),
+      stmt(db, `UPDATE contracts SET signed_at = NULL WHERE id = ? AND ${empty}`, contract.id),
+      stmt(db, `DELETE FROM kiosk_sessions WHERE contract_id = ? AND ${empty}`, contract.id),
+    ] : []),
+  ]
+}
+
+/**
+ * Las fichas que quedaron en borrador de cuando había que activarlas: al
+ * abrirlas pasan a activas y descuentan lo que ya llevaban, una sola vez (todo
+ * va en un lote y sólo si sigue en borrador).
+ */
+export async function activateCard(db: D1Database, contract: ContractRef & { seller_id: number; store_id: string }): Promise<void> {
+  const now = nowIso()
+  const lines = await all<{ item_id: number | null }>(db, `SELECT item_id FROM contract_items WHERE contract_id = ?`, contract.id)
+  await db.batch([
+    ...lines.flatMap((l) => (l.item_id === null ? [] : [sellOneStmt(db, l.item_id, now, contract.id)])),
+    stmt(db,
+      `INSERT INTO audit_log (user_id, store_id, entity, entity_id, action, before, after)
+       SELECT ?, ?, 'contract', ?, 'active', '{"status":"draft"}', '{"status":"active"}' FROM contracts WHERE id = ? AND status = 'draft'`,
+      contract.seller_id, contract.store_id, String(contract.id), contract.id),
+    stmt(db, `UPDATE contracts SET status = 'active', updated_at = ? WHERE id = ? AND status = 'draft'`, now, contract.id),
+    ...(lines.length > 0 || contract.total_cents > 0 ? cardSaleStmts(db, contract, contract.seller_id, contract.store_id, now) : []),
   ])
 }

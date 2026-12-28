@@ -136,7 +136,7 @@ export function Reports() {
           según qué filtro se esté viendo en ese momento.
         */}
         <h3 className="report-head">
-          Comisiones de esta semana <span className="muted">· {dateMX(data.commissions_this_week.from)} a {dateMX(data.commissions_this_week.to)}</span>
+          Comisiones de esta semana <span className="muted">· {dateMX(data.commissions_this_week.from)} a {dateMX(data.commissions_this_week.to)}{data.commissions_this_week.excluded_monthly_rules > 0 && ' (sin las mensuales)'}</span>
         </h3>
         <div className="panel">
           <p style={{ fontSize: 'var(--text-h2)', fontWeight: 'var(--weight-medium)', margin: 0 }}>
@@ -151,12 +151,6 @@ export function Reports() {
               ))}
             </div>
           )}
-          {data.commissions_this_week.excluded_monthly_rules > 0 && (
-            <p className="muted" style={{ margin: 'var(--space-8) 0 0', fontSize: 'var(--text-label)' }}>
-              No incluye {data.commissions_this_week.excluded_monthly_rules === 1 ? 'la regla mensual' : 'las reglas mensuales'} de
-              Comisiones — ésas se cuentan por mes, no por semana.
-            </p>
-          )}
         </div>
 
         <h3 className="report-head">Ventas</h3>
@@ -168,9 +162,8 @@ export function Reports() {
         {abandoned > 0 && (
           <p className="muted" style={{ margin: '0 0 var(--space-12)' }}>
             {abandoned === 1
-              ? '1 sesión se cerró sola por quedarse abierta sin actividad.'
-              : `${abandoned} sesiones se cerraron solas por quedarse abiertas sin actividad.`}
-            {' '}No cuentan como venta perdida: nadie registró por qué se fue la clienta.
+              ? '1 sesión se cerró sola, sin actividad.'
+              : `${abandoned} sesiones se cerraron solas, sin actividad.`}
           </p>
         )}
 
@@ -278,9 +271,6 @@ export function Reports() {
                 <div key={r.reason}><span>{r.reason}</span><span className="mono">{r.n}</span></div>
               ))}
             </div>
-            <p className="muted" style={{ marginTop: 'var(--space-8)', fontSize: 'var(--text-label)' }}>
-              De estas sesiones no se guarda ningún dato personal: nunca se capturó ninguno.
-            </p>
           </div>
         )}
       </div>

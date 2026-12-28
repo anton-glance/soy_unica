@@ -20,12 +20,12 @@ export function CustomerFields({ initial }: { initial?: CustomerData }) {
         <Field label="Nombre">{(id) => <input id={id} name="name" type="text" maxLength={NAME_MAX} autoComplete="given-name" defaultValue={initial?.name} />}</Field>
         <Field label="Apellido">{(id) => <input id={id} name="apellido" type="text" maxLength={NAME_MAX} autoComplete="family-name" defaultValue={initial?.apellido} />}</Field>
       </div>
-      <Field label="Teléfono" hint="10 dígitos">{(id) => <PhoneInput id={id} name="phone" initial={phoneDigits(initial?.phone ?? '')} />}</Field>
+      <Field label="Teléfono (10 dígitos)">{(id) => <PhoneInput id={id} name="phone" initial={phoneDigits(initial?.phone ?? '')} />}</Field>
       {/*
         En su propio renglón, a todo lo ancho: apretada en la columna derecha,
         el calendario nativo abría del lado contrario al que se tocaba.
       */}
-      <Field label="Fecha del evento" hint="Déjala vacía sólo si de verdad no hay fecha">
+      <Field label="Fecha del evento">
         {(id) => (
           <DateInput
             id={id} name="wedding_date" defaultValue={initial?.wedding_date ?? ''}
@@ -37,8 +37,12 @@ export function CustomerFields({ initial }: { initial?: CustomerData }) {
   )
 }
 
-/** Lee y revisa los datos. Si algo está mal, pone el cursor ahí y lo dice. */
+/**
+ * Lee y revisa los datos. Si algo está mal, marca ese campo en rojo y lo dice.
+ * No le pone el cursor: en el teléfono abriría el teclado encima del aviso.
+ */
 export function readCustomer(form: HTMLFormElement, before?: CustomerData): CustomerData {
+  form.querySelectorAll('[aria-invalid]').forEach((el) => el.removeAttribute('aria-invalid'))
   const input = (name: string) => form.querySelector<HTMLInputElement>(`[name="${name}"]`) as HTMLInputElement
   const typed = phoneDigitsFromMasked(input('phone').value)
   const data: CustomerData = {
@@ -54,7 +58,9 @@ export function readCustomer(form: HTMLFormElement, before?: CustomerData): Cust
   const problem = customerProblem(data, todayLocal(), before)
     ?? (!wedding.value && wedding.validity.badInput ? { field: 'wedding_date' as const, message: 'La fecha del evento no es válida o está incompleta.' } : null)
   if (problem) {
-    input(problem.field).focus()
+    const wrong = input(problem.field)
+    wrong.setAttribute('aria-invalid', 'true')
+    wrong.addEventListener('input', () => wrong.removeAttribute('aria-invalid'), { once: true })
     throw new ApiError(problem.message, 400, 'customer')
   }
   return data

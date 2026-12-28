@@ -144,16 +144,11 @@ export function Tiles() {
 
       {openSessions && (
         <Dialog
-          title={openSessions.length === 1 ? 'Ya hay una sesión abierta' : `Ya hay ${openSessions.length} sesiones abiertas`}
+          title={openSessions.length === 1 ? 'Ya hay una sesión abierta (continúala o ciérrala)' : `Ya hay ${openSessions.length} sesiones abiertas (continúalas o ciérralas)`}
           onCancel={() => setOpenSessions(null)}
           closeLabel="Cancelar"
           big
         >
-          <p className="lede">
-            Antes de abrir una nueva, dile qué hacer con {openSessions.length === 1 ? 'ésta' : 'cada una'}.
-            «Continuar» la retoma tal como se quedó —etapa, carrito y selección—; «Cerrarla» pide el
-            NIP, como al cerrar cualquier sesión, y luego abre la nueva.
-          </p>
           <div className="stack">
             {openSessions.map((session) => {
               const bride = [session.bride_name, session.bride_apellido].filter(Boolean).join(' ')

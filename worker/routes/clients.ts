@@ -37,16 +37,22 @@ interface ClientRow {
   closed_at: string | null
   folio: string | null
   contract_status: string | null
-  /** Nula en un borrador = se está armando en la ficha, sin sesión de venta. */
+  /** Nula = se lleva en la ficha, sin sesión de venta. */
   contract_session_id: number | null
   total_cents: number | null
   paid_cents: number
+  /** 1 = contrato de la ficha todavía sin la foto firmada. */
+  unsigned: number
+  /** 1 = ya está la foto de su hoja de medidas. */
+  measured: number
 }
 
 const LIST = `SELECT cu.id AS customer_id, cu.name, cu.apellido, cu.phone, cu.created_at AS registrada, cu.wedding_date,
             cu.status_id, st.name AS status_name,
             k.id AS session_id, k.stage AS session_stage, k.closed_at_stage, k.outcome, k.closed_at,
             c.folio, c.status AS contract_status, c.session_id AS contract_session_id, c.total_cents,
+            (c.session_id IS NULL AND c.imported = 0 AND NOT EXISTS (SELECT 1 FROM files f WHERE f.contract_id = c.id AND f.kind = 'contract')) AS unsigned,
+            EXISTS (SELECT 1 FROM files f WHERE f.contract_id = c.id AND f.kind = 'measurement_sheet') AS measured,
             IFNULL((SELECT SUM(p.amount_cents) FROM payments p WHERE p.contract_id = c.id AND p.voided_at IS NULL), 0) AS paid_cents
        FROM customers cu
        LEFT JOIN client_statuses st ON st.id = cu.status_id
@@ -75,7 +81,7 @@ app.get('/', async (c) => {
 
 /**
  * Una clienta nueva sin pasar por la sesión de venta: queda registrada con su
- * contrato en borrador, vacío, listo para llenarse en su ficha.
+ * contrato activo, vacío, listo para llenarse en su ficha.
  */
 app.post('/', async (c) => {
   const s = c.get('session')
@@ -87,9 +93,9 @@ app.post('/', async (c) => {
   const [created] = await c.env.DB.batch<{ id: number }>([
     stmt(c.env.DB, `INSERT INTO customers (store_id, name, apellido, phone, phone_digits, wedding_date) VALUES (?,?,?,?,?,?) RETURNING id`,
       s.store, name, apellido, phone, digitsOnly(phone), wedding),
-    stmt(c.env.DB, `INSERT INTO contracts (store_id, folio, seller_id, customer_id, status) VALUES (?,?,?, last_insert_rowid(), 'draft')`,
+    stmt(c.env.DB, `INSERT INTO contracts (store_id, folio, seller_id, customer_id, status) VALUES (?,?,?, last_insert_rowid(), 'active')`,
       s.store, folio, s.userId),
-    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: folio, action: 'draft', after: { folio, client: name } }),
+    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: folio, action: 'create', after: { folio, client: name } }),
   ])
   return c.json({ customer_id: created?.results[0]?.id, folio }, 201)
 })
