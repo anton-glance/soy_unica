@@ -465,5 +465,5 @@ actually live in for the first week.
 Not testable in five minutes by design: the cron in `wrangler.toml` runs hourly
 and releases holds from sessions idle longer than the branch's timeout (four
 hours by default). Confirm it is scheduled: **dashboard → soy-unica → Settings →
-Trigger Events** must list `0 * * * *`. The first real proof is the morning
+Trigger Events** must list `*/10 * * * *` (the sweep runs on the first run of each hour). The first real proof is the morning
 after the first tablet is left switched off overnight.
