@@ -18,22 +18,26 @@ export interface ContractLine {
   line_kind: string; added_at: string | null; note: string | null; files: string[]
 }
 
-type Kind = 'item' | 'shipping' | 'alteration' | 'other'
-const KINDS: [Kind, string][] = [
+export type LineKind = 'item' | 'shipping' | 'alteration' | 'other'
+const KINDS: [LineKind, string][] = [
   ['item', 'Artículo del inventario'], ['shipping', 'Envío'], ['alteration', 'Ajuste del vestido'], ['other', 'Otro concepto'],
 ]
 const TITLE: Record<string, string> = { shipping: 'Envío', alteration: 'Ajuste del vestido', other: 'Otro concepto' }
 
-export function ContractLines({ folio, lines, total, editable, title = 'Lo que se llevó', onChange }: {
+export function ContractLines({ folio, lines, total, editable, draft = false, startWith = null, title = 'Lo que se llevó', onChange }: {
   folio: string
   lines: ContractLine[]
   total: number
   editable: boolean
+  /** Todavía es un borrador de la ficha: hasta el vestido se puede quitar. */
+  draft?: boolean
+  /** Abre de una vez el alta de este concepto. */
+  startWith?: LineKind | null
   title?: string
   /** Ya se guardó algo: hay que volver a cargar. */
   onChange: (message: string) => Promise<void>
 }) {
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState<LineKind | 'ask' | null>(startWith)
   const [editing, setEditing] = useState<ContractLine | null>(null)
   const [removing, setRemoving] = useState<ContractLine | null>(null)
   const path = `/contracts/${encodeURIComponent(folio)}/lines`
@@ -42,7 +46,7 @@ export function ContractLines({ folio, lines, total, editable, title = 'Lo que s
     <>
       <div className="inv-head" style={{ marginBottom: 'var(--space-6)' }}>
         <h3 style={{ margin: 0 }}>{title}</h3>
-        {editable && <button type="button" className="btn-quiet" onClick={() => setAdding(true)}>Agregar</button>}
+        {editable && <button type="button" className="btn-quiet" onClick={() => setAdding('ask')}>Agregar</button>}
       </div>
       <div className="hist">
         {lines.map((line) => (
@@ -64,7 +68,7 @@ export function ContractLines({ folio, lines, total, editable, title = 'Lo que s
             <span className="row row--tight">
               <span className="mono">{money(line.price_cents)}</span>
               {editable && <button type="button" className="btn-link btn-link--small" onClick={() => setEditing(line)}>Editar</button>}
-              {editable && line.line_kind !== 'dress' && (
+              {editable && (draft || line.line_kind !== 'dress') && (
                 <button type="button" className="btn-link btn-link--small" onClick={() => setRemoving(line)}>Quitar</button>
               )}
             </span>
@@ -75,15 +79,15 @@ export function ContractLines({ folio, lines, total, editable, title = 'Lo que s
 
       {adding && (
         <AddLine
-          path={path} total={total} onClose={() => setAdding(false)}
-          onAdded={async (what) => { setAdding(false); await onChange(`${what} agregado. Se sumó al total.`) }}
+          path={path} total={total} first={adding === 'ask' ? null : adding} onClose={() => setAdding(null)}
+          onAdded={async (what) => { setAdding(null); await onChange(`${what} agregado. Se sumó al total.`) }}
         />
       )}
 
       {editing && (
         <LineForm
           title={TITLE[editing.line_kind] ?? editing.description}
-          kind={editing.item_id === null ? (editing.line_kind as Kind) : 'item'}
+          kind={editing.item_id === null ? (editing.line_kind as LineKind) : 'item'}
           line={editing} total={total} onClose={() => setEditing(null)}
           onSave={async (body) => {
             await post(`${path}/${editing.id}/edit`, body)
@@ -118,7 +122,7 @@ export function ContractLines({ folio, lines, total, editable, title = 'Lo que s
           <p>
             ¿Quitar <b>{removing.description}</b>? El total pasa de <b className="mono">{money(total)}</b> a{' '}
             <b className="mono">{money(total - removing.price_cents)}</b>.
-            {removing.item_id !== null && ' La cantidad del inventario no cambia: si la pieza regresó, súmala a mano en Inventario.'}
+            {removing.item_id !== null && !draft && ' La cantidad del inventario no cambia: si la pieza regresó, súmala a mano en Inventario.'}
           </p>
         </Dialog>
       )}
@@ -127,10 +131,10 @@ export function ContractLines({ folio, lines, total, editable, title = 'Lo que s
 }
 
 /** Escoger qué se agrega y llenar lo que ese concepto pide. */
-function AddLine({ path, total, onClose, onAdded }: {
-  path: string; total: number; onClose: () => void; onAdded: (what: string) => Promise<void>
+function AddLine({ path, total, first, onClose, onAdded }: {
+  path: string; total: number; first: LineKind | null; onClose: () => void; onAdded: (what: string) => Promise<void>
 }) {
-  const [kind, setKind] = useState<Kind | null>(null)
+  const [kind, setKind] = useState<LineKind | null>(first)
 
   if (kind === 'item') {
     return <PickItem total={total} onClose={onClose} onPick={async (item, price) => {
@@ -148,20 +152,26 @@ function AddLine({ path, total, onClose, onAdded }: {
   }
   return (
     <Dialog title="¿Qué quieres agregar?" onCancel={onClose} closeLabel="Cerrar" narrow>
-      <p className="lede">Se suma al total y a su plan de pago.</p>
-      <div className="stack">
-        {KINDS.map(([value, label]) => (
-          <button key={value} type="button" className="btn-quiet" onClick={() => setKind(value)}>{label}</button>
-        ))}
-      </div>
+      <KindGrid onPick={setKind} />
     </Dialog>
+  )
+}
+
+/** Los cuatro conceptos, en dos por dos. */
+export function KindGrid({ onPick, disabled = false }: { onPick: (kind: LineKind) => void; disabled?: boolean }) {
+  return (
+    <div className="kind-grid">
+      {KINDS.map(([value, label]) => (
+        <button key={value} type="button" className="btn-main" disabled={disabled} onClick={() => onPick(value)}>{label}</button>
+      ))}
+    </div>
   )
 }
 
 interface LineBody { description?: string; price_cents: number; note: string; file_ids?: string[] }
 
 function LineForm({ title, kind, line, total, onClose, onSave }: {
-  title: string; kind: Kind; line?: ContractLine; total: number
+  title: string; kind: LineKind; line?: ContractLine; total: number
   onClose: () => void; onSave: (body: LineBody) => Promise<void>
 }) {
   const [description, setDescription] = useState(line?.description ?? (kind === 'other' ? '' : TITLE[kind] ?? ''))
@@ -235,7 +245,7 @@ const PICK_KINDS: [string, string][] = [
   ['', 'Todos'], ['dress', 'Vestidos'], ['mantilla', 'Mantillas'], ['tiara', 'Tiaras'], ['cinto', 'Cintos'], ['otros', 'Otros'],
 ]
 
-/** Cualquier artículo se puede agregar, aunque esté en cero o le falten datos. */
+/** Todo el inventario se puede agregar, vestidos incluidos: en cero, sin cantidad, sin precio o abierto en otra tableta. */
 function PickItem({ total, onClose, onPick }: {
   total: number; onClose: () => void; onPick: (item: PickableItem, priceCents: number) => Promise<void>
 }) {
@@ -247,7 +257,7 @@ function PickItem({ total, onClose, onPick }: {
   const [price, setPrice] = useState('')
 
   useEffect(() => {
-    void get<{ items: PickableItem[] }>('/items?status=available')
+    void get<{ items: PickableItem[] }>('/items')
       .then(({ data }) => setItems(data.items))
       .catch((err: Error) => setError(err.message))
   }, [])

@@ -3,6 +3,7 @@ import { get, patch, post } from '../lib/api'
 import { bytes, parseMoney } from '../lib/format'
 import { useNavigate } from '../lib/router'
 import { BackupCard } from './Backup'
+import { StatusSettings } from './ClientStatus'
 import { ActionButton } from '../components/ActionButton'
 import { Field } from '../components/Field'
 import { Screen } from '../components/Screen'
@@ -68,6 +69,7 @@ export function Settings() {
         <StorageCard storage={storage} />
         <BackupCard />
         <Pins users={data.users} />
+        <StatusSettings />
         <StoreRules store={data.store} onSaved={load} />
         <Retention store={data.store} floors={data.retention_floors} onSaved={load} />
         <Template store={data.store} onSaved={load} />

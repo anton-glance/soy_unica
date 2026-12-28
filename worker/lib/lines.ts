@@ -31,7 +31,10 @@ export interface LineBody {
   kind?: string; item_id?: number; description?: string; price_cents?: number; note?: string | null; file_ids?: string[]
 }
 
-interface ContractRef { id: number; folio: string; status: string; total_cents: number }
+interface ContractRef { id: number; folio: string; status: string; total_cents: number; session_id: number | null }
+
+/** El borrador que se arma en la ficha de la clienta, sin sesión de venta. */
+export const isCardDraft = (c: { status: string; session_id: number | null }): boolean => c.status === 'draft' && c.session_id === null
 
 const EDITABLE = ['draft', 'active', 'paid', 'delivered']
 
@@ -99,6 +102,10 @@ const totalStmts = (db: D1Database, contractId: number, delta: number, now: stri
   stmt(db, `UPDATE kiosk_sessions SET stage = 'terms' WHERE contract_id = ? AND stage = 'contract_printed'`, contractId),
 ]
 
+async function hasDress(db: D1Database, contractId: number): Promise<boolean> {
+  return (await one(db, `SELECT 1 FROM contract_items WHERE contract_id = ? AND line_kind = 'dress' LIMIT 1`, contractId)) !== null
+}
+
 export async function addLine(db: D1Database, session: Session, contract: ContractRef, body: LineBody): Promise<void> {
   assertEditable(contract)
   const kind = body.kind as LineInputKind
@@ -112,11 +119,13 @@ export async function addLine(db: D1Database, session: Session, contract: Contra
   let description = String(body.description ?? '').trim().slice(0, 200)
   let price = readPrice(body.price_cents)
   if (kind === 'item') {
-    const item = await one<{ id: number; code: string; name: string; price_cents: number }>(
-      db, `SELECT id, code, name, price_cents FROM items WHERE id = ? AND store_id = ? AND deleted_at IS NULL`, Number(body.item_id), session.store)
+    const item = await one<{ id: number; code: string; name: string; kind: string; price_cents: number }>(
+      db, `SELECT id, code, name, kind, price_cents FROM items WHERE id = ? AND store_id = ? AND deleted_at IS NULL`, Number(body.item_id), session.store)
     if (!item) throw notFound('No se encontró ese artículo.')
     itemId = item.id
-    lineKind = 'accessory'
+    // En la ficha nueva, el primer vestido es «el vestido» del contrato: el que
+    // sale en la hoja de medidas y en el texto. Los demás van como un renglón más.
+    lineKind = isCardDraft(contract) && item.kind === 'dress' && !(await hasDress(db, contract.id)) ? 'dress' : 'accessory'
     description = `${item.name} (${item.code})`
     // Sin precio en el inventario, vale el que se escribió aquí (o cero).
     if (item.price_cents > 0) price = item.price_cents
@@ -180,13 +189,18 @@ export async function editLine(db: D1Database, session: Session, contract: Contr
 export async function removeLine(db: D1Database, session: Session, contract: ContractRef, lineId: number): Promise<string[]> {
   assertEditable(contract)
   const line = await loadLine(db, contract.id, lineId)
-  if (line.line_kind === 'dress') throw badRequest('El vestido del contrato no se puede quitar.')
+  if (line.line_kind === 'dress' && !isCardDraft(contract)) throw badRequest('El vestido del contrato no se puede quitar.')
   await assertCoversPaid(db, contract.id, contract.total_cents - line.price_cents)
   const files = (await all<{ file_id: string }>(db, `SELECT file_id FROM contract_item_files WHERE contract_item_id = ?`, line.id)).map((f) => f.file_id)
   const now = nowIso()
   await db.batch([
     ...detachStmts(db, line.id, files),
     stmt(db, `DELETE FROM contract_items WHERE id = ?`, line.id),
+    // Si había otro vestido, ese pasa a ser el del contrato.
+    ...(line.line_kind === 'dress' ? [stmt(db,
+      `UPDATE contract_items SET line_kind = 'dress' WHERE id = (
+         SELECT ci.id FROM contract_items ci JOIN items i ON i.id = ci.item_id
+          WHERE ci.contract_id = ? AND i.kind = 'dress' ORDER BY ci.sort, ci.id LIMIT 1)`, contract.id)] : []),
     ...totalStmts(db, contract.id, -line.price_cents, now),
     ...(await rescheduleStmts(db, contract.id, contract.total_cents - line.price_cents)),
     ...(contract.status === 'draft' ? [] : [auditStmt(db, { session, entity: 'contract', entityId: contract.id, action: 'line_removed',

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { del, patch, post } from '../lib/api'
+import { useCallback, useEffect, useState } from 'react'
+import { del, get, patch, post } from '../lib/api'
 import { ActionButton } from '../components/ActionButton'
 import { Dialog } from '../components/Dialog'
 import { Field } from '../components/Field'
@@ -42,17 +42,28 @@ export function StatusSelect({ customerId, value, statuses, onChanged }: {
   )
 }
 
-/** La dueña agrega, renombra y quita estados. Hasta diez por sucursal. */
-export function StatusManager({ statuses, onClose, onChanged }: {
-  statuses: ClientStatusOption[]; onClose: () => void; onChanged: () => Promise<void>
-}) {
+/** En Ajustes: la dueña agrega, renombra y quita estados. Hasta diez por sucursal. */
+export function StatusSettings() {
+  const [statuses, setStatuses] = useState<ClientStatusOption[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const [name, setName] = useState('')
-  const full = statuses.length >= MAX_STATUSES
+  const load = useCallback(async () => {
+    try {
+      setStatuses((await get<{ statuses: ClientStatusOption[] }>('/clients/statuses')).data.statuses)
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudieron cargar los estados.')
+    }
+  }, [])
+  useEffect(() => { void load() }, [load])
+
   return (
-    <Dialog title="Estados de clientas" onCancel={onClose} closeLabel="Cerrar" narrow>
+    <div className="panel">
+      <h3 style={{ marginBottom: 'var(--space-6)' }}>Estados de clientas</h3>
       <p className="lede">Son sólo etiquetas: no cambian contratos, pagos ni inventario. Hasta {MAX_STATUSES}.</p>
-      {statuses.map((s) => <StatusRow key={`${s.id}:${s.name}`} status={s} onChanged={onChanged} />)}
-      {full
+      {error && <p className="err">{error}</p>}
+      {statuses?.map((s) => <StatusRow key={`${s.id}:${s.name}`} status={s} onChanged={load} />)}
+      {statuses && (statuses.length >= MAX_STATUSES
         ? <p className="muted">Ya hay {MAX_STATUSES}, que es el máximo. Quita o renombra alguno.</p>
         : (
           <div className="status-row">
@@ -60,11 +71,11 @@ export function StatusManager({ statuses, onClose, onChanged }: {
             <ActionButton disabled={!name.trim()} done="Agregado" onAction={async () => {
               await post('/clients/statuses', { name: name.trim() })
               setName('')
-              await onChanged()
+              await load()
             }}>Agregar</ActionButton>
           </div>
-        )}
-    </Dialog>
+        ))}
+    </div>
   )
 }
 
@@ -91,33 +102,42 @@ function StatusRow({ status, onChanged }: { status: ClientStatusOption; onChange
 
 export interface CustomerInfo { id: number; name: string; apellido: string; phone: string; wedding_date: string | null }
 
+export interface CustomerForm { name: string; apellido: string; phone: string; wedding: string }
+
+/** Los cuatro datos de una clienta, para darla de alta o corregirla. */
+export function CustomerFields({ form, onChange, minWedding }: { form: CustomerForm; onChange: (form: CustomerForm) => void; minWedding?: string }) {
+  const set = (key: keyof CustomerForm) => (e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...form, [key]: e.target.value })
+  return (
+    <>
+      <div className="two">
+        <Field label="Nombre">{(id) => <input id={id} type="text" value={form.name} onChange={set('name')} />}</Field>
+        <Field label="Apellido">{(id) => <input id={id} type="text" value={form.apellido} onChange={set('apellido')} />}</Field>
+      </div>
+      <div className="two">
+        <Field label="Teléfono" hint="10 dígitos">{(id) => <input id={id} type="tel" value={form.phone} onChange={set('phone')} />}</Field>
+        <Field label="Fecha de boda">{(id) => <input id={id} type="date" min={minWedding} value={form.wedding} onChange={set('wedding')} />}</Field>
+      </div>
+    </>
+  )
+}
+
 /** Corregir los datos de la clienta. Queda en su historial. */
 export function EditCustomer({ customer, onClose, onSaved }: { customer: CustomerInfo; onClose: () => void; onSaved: () => Promise<void> }) {
-  const [name, setName] = useState(customer.name)
-  const [apellido, setApellido] = useState(customer.apellido)
-  const [phone, setPhone] = useState(customer.phone)
-  const [wedding, setWedding] = useState(customer.wedding_date ?? '')
+  const [form, setForm] = useState<CustomerForm>({ name: customer.name, apellido: customer.apellido, phone: customer.phone, wedding: customer.wedding_date ?? '' })
   return (
     <Dialog
       title="Datos de la clienta" onCancel={onClose} closeLabel="Cancelar"
       actions={
         <>
           <button type="button" className="btn-quiet" onClick={onClose}>Cancelar</button>
-          <ActionButton disabled={!name.trim()} done="Guardado" onAction={async () => {
-            await post(`/clients/${customer.id}/edit`, { name, apellido, phone, wedding_date: wedding || null })
+          <ActionButton disabled={!form.name.trim()} done="Guardado" onAction={async () => {
+            await post(`/clients/${customer.id}/edit`, { name: form.name, apellido: form.apellido, phone: form.phone, wedding_date: form.wedding || null })
             await onSaved()
           }}>Guardar</ActionButton>
         </>
       }
     >
-      <div className="two">
-        <Field label="Nombre">{(id) => <input id={id} type="text" value={name} onChange={(e) => setName(e.target.value)} />}</Field>
-        <Field label="Apellido">{(id) => <input id={id} type="text" value={apellido} onChange={(e) => setApellido(e.target.value)} />}</Field>
-      </div>
-      <div className="two">
-        <Field label="Teléfono" hint="10 dígitos">{(id) => <input id={id} type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />}</Field>
-        <Field label="Fecha de boda">{(id) => <input id={id} type="date" value={wedding} onChange={(e) => setWedding(e.target.value)} />}</Field>
-      </div>
+      <CustomerFields form={form} onChange={setForm} />
     </Dialog>
   )
 }

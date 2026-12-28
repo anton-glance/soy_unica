@@ -6,7 +6,7 @@ import { auditStmt } from '../lib/audit'
 import { badRequest, conflict, notFound } from '../lib/errors'
 import { issueFolio } from '../lib/folio'
 import { nowIso, isDate, todayISO } from '../lib/dates'
-import { sellOneStmt } from '../lib/lines'
+import { activateStmts, assertSignable } from '../lib/signing'
 import { parsePlan, type PlanInput } from '../lib/schedule'
 import { replacePlanStmts } from '../lib/contractMoney'
 import { readDiscount } from './contracts'
@@ -427,29 +427,16 @@ app.post('/:id{[0-9]+}/sign', async (c) => {
   assertOpen(row)
   const contract = await contractOf(c.env.DB, row)
 
-  const photo = await one<{ id: string }>(c.env.DB, `SELECT id FROM files WHERE contract_id = ? AND kind = 'contract' LIMIT 1`, contract.id)
-  if (!photo) throw conflict('Falta la foto del contrato firmado. Tómala antes de activar el contrato.')
-
+  await assertSignable(c.env.DB, contract)
   const schedule = await all<{ seq: number; due_type: string; due_date: string | null; amount_cents: number }>(
     c.env.DB, `SELECT seq, due_type, due_date, amount_cents FROM installments WHERE contract_id = ? ORDER BY seq`, contract.id,
   )
-  const planned = schedule.reduce((sum, r) => sum + r.amount_cents, 0)
-  if (!contract.plan_name || planned !== contract.total_cents) throw conflict('Falta armar el plan de pago.')
-
-  // Vender descuenta uno de cada cosa del inventario, haya o no haya: la
-  // cantidad puede quedar en negativo y se corrige a mano. Va antes de activar
-  // el contrato y sólo si sigue en borrador: un doble toque no descuenta dos veces.
-  const sold = await all<{ item_id: number }>(
-    c.env.DB, `SELECT item_id FROM contract_items WHERE contract_id = ? AND item_id IS NOT NULL`, contract.id)
   const now = nowIso()
   const statements: D1PreparedStatement[] = [
-    ...sold.map((l) => sellOneStmt(c.env.DB, l.item_id, now, contract.id)),
+    ...(await activateStmts(c.env.DB, s, contract, now)),
     // Lo que esta sesión estaba viendo vuelve a verse disponible.
     stmt(c.env.DB, `UPDATE items SET status = 'available', held_by_session = NULL WHERE held_by_session = ? AND status = 'watching'`, row.id),
-    stmt(c.env.DB, `UPDATE contracts SET status = 'active', signed_at = ?, signed_total_cents = total_cents, updated_at = ? WHERE id = ? AND status = 'draft'`,
-      now, now, contract.id),
     ...advance(c.env.DB, row, 'signed', contract.folio),
-    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'active', before: { status: 'draft' }, after: { status: 'active', folio: contract.folio } }),
     /*
      * Firmar es lo que cierra la sesión, no un paso más de por medio. Antes
      * se quedaba abierta para siempre: la siguiente vendedora que intentaba
