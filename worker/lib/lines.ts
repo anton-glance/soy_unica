@@ -61,7 +61,7 @@ function readPrice(value: unknown): number {
 
 /** Un total nuevo nunca queda debajo de lo ya pagado: primero se cancela el abono. */
 export async function assertCoversPaid(db: D1Database, contractId: number, newTotal: number): Promise<void> {
-  if (newTotal < 0) throw badRequest('El total del contrato no puede quedar en negativo.')
+  if (newTotal < 0) throw badRequest('El total del contrato no puede quedar en negativo. Si le bajaste el valor con «Ajustar», primero súbelo.')
   const paid = await paidCents(db, contractId)
   if (newTotal < paid) {
     throw conflict(`Ya pagó ${centsToMXN(paid)}: el total no puede quedar debajo de eso. Si hay que devolver dinero, primero cancela el abono.`, 'below_paid')

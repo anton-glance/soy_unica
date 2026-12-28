@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, get, post } from '../lib/api'
 import { dateMX, dateTimeMX, formatPhoneMX, money, parseMoney } from '../lib/format'
 import { useSession } from '../lib/session'
-import { PERIODS, todayLocal } from '../lib/period'
-import { NO_DATES, activeRanges, customProblem, inRanges, localDate, type DateFilter } from '../lib/clientFilter'
+import { todayLocal } from '../lib/period'
+import { NO_DATES, activeRanges, inRanges, localDate, toggle, type DateFilter } from '../lib/clientFilter'
 import { useNavigate } from '../lib/router'
-import { ColumnFilter, FilterOption } from '../components/ColumnFilter'
+import { ColumnFilter, DateColumnFilter, FilterOption } from '../components/ColumnFilter'
+import { CustomerFields, readCustomer } from '../components/CustomerFields'
+import { SortHeader } from '../components/SortHeader'
 import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
 import { PlanBuilder, planFrom, readPlan } from '../components/PlanBuilder'
@@ -18,7 +20,7 @@ import { SESSION_KEY, LOST_REASONS } from './SalesSession'
 import { STAGE_LABEL } from './Tiles'
 import { RowDelete } from '../components/RowDelete'
 import { ContractLines, KindGrid, type ContractLine, type LineKind } from './ContractLines'
-import { CustomerFields, EditCustomer, StatusSelect, type ClientStatusOption } from './ClientStatus'
+import { EditCustomer, StatusSelect, type ClientStatusOption } from './ClientStatus'
 import { PrintContrato } from './PrintContrato'
 import { PrintMedidas } from './PrintMedidas'
 import { shownPct } from '../../shared/plan'
@@ -155,23 +157,9 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
     return dir === 'asc' ? cmp : -cmp
   })
 
-  const toggle = <T,>(list: T[], value: T): T[] => (list.includes(value) ? list.filter((x) => x !== value) : [...list, value])
-  const custom = dates.keys.includes('custom')
-  const dateProblem = custom ? customProblem(dates.from, dates.to, today) : null
   const filters: Partial<Record<string, ReactNode>> = {
     registrada: (
-      <ColumnFilter label="Registrada" active={dates.keys.length > 0} onClear={() => setDates(NO_DATES)}>
-        {PERIODS.map((p) => (
-          <FilterOption key={p.key} label={p.label} checked={dates.keys.includes(p.key)} onToggle={() => setDates({ ...dates, keys: toggle(dates.keys, p.key) })} />
-        ))}
-        {custom && (
-          <div className="col-filter__dates">
-            <Field label="Desde">{(id) => <input id={id} type="date" max={dates.to && dates.to < today ? dates.to : today} value={dates.from} onChange={(e) => setDates({ ...dates, from: e.target.value })} />}</Field>
-            <Field label="Hasta">{(id) => <input id={id} type="date" min={dates.from || undefined} max={today} value={dates.to} onChange={(e) => setDates({ ...dates, to: e.target.value })} />}</Field>
-            {dateProblem && <p className={dates.from && dates.to ? 'err' : 'muted'} role="status">{dateProblem}</p>}
-          </div>
-        )}
-      </ColumnFilter>
+      <DateColumnFilter label="Registrada" value={dates} onChange={setDates} />
     ),
     status_name: (
       <ColumnFilter label="Estado" active={labels.length > 0} onClear={() => setLabels([])}>
@@ -217,13 +205,7 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
             <thead>
               <tr>
                 {COLS.map(([key, label]) => (
-                  <th
-                    key={key}
-                    onClick={() => { if (sort === key) setDir(dir === 'asc' ? 'desc' : 'asc'); else { setSort(key); setDir('asc') } }}
-                  >
-                    {label}{sort === key && <span className="ar"> {dir === 'asc' ? '↑' : '↓'}</span>}
-                    {filters[key]}
-                  </th>
+                  <SortHeader key={key} label={label} filter={filters[key]} dir={sort === key ? dir : null} onSort={(next) => { setSort(key); setDir(next) }} />
                 ))}
                 {owner && <th aria-label="Eliminar" />}
               </tr>
@@ -271,7 +253,7 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
  * para llenarse; tocar un concepto hace lo mismo y abre de una vez ese concepto.
  */
 function NewClient({ onBack, onCreated }: { onBack: () => void; onCreated: (folio: string, add?: LineKind) => void }) {
-  const [form, setForm] = useState({ name: '', apellido: '', phone: '', wedding: '' })
+  const form = useRef<HTMLFormElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -280,13 +262,12 @@ function NewClient({ onBack, onCreated }: { onBack: () => void; onCreated: (foli
     setBusy(true)
     setError(null)
     try {
-      const { folio } = await post<{ folio: string }>('/clients', {
-        name: form.name, apellido: form.apellido, phone: form.phone, wedding_date: form.wedding || null,
-      })
+      const { folio } = await post<{ folio: string }>('/clients', readCustomer(form.current as HTMLFormElement))
       onCreated(folio, add)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar. Vuelve a intentar.')
       setBusy(false)
+      // El aviso está arriba. Si es de un campo, `readCustomer` ya puso el cursor ahí.
       window.scrollTo({ top: 0 })
     }
   }
@@ -294,19 +275,19 @@ function NewClient({ onBack, onCreated }: { onBack: () => void; onCreated: (foli
   return (
     <Screen title="Clienta nueva" onBack={onBack} backLabel="Regresar a la búsqueda">
       <div className="wrap">
-        <div className="panel">
+        <form ref={form} className="panel" onSubmit={(e) => e.preventDefault()}>
           <h3 style={{ marginBottom: 'var(--space-6)' }}>Datos de la clienta</h3>
           {error && <p className="err" role="alert">{error}</p>}
-          <CustomerFields form={form} onChange={setForm} minWedding={todayLocal()} />
+          <CustomerFields />
           <div className="panel-actions">
             <button type="button" className="btn-main" disabled={busy} onClick={() => void create()}>
               {busy ? 'Guardando…' : 'Guardar y abrir su ficha'}
             </button>
           </div>
-        </div>
+        </form>
         <div className="panel">
           <h3 style={{ marginBottom: 'var(--space-6)' }}>Lo que se lleva</h3>
-          <p className="muted">Con el nombre y el teléfono ya puedes agregar. Vestidos y accesorios están en «Artículo del inventario».</p>
+          <p className="muted">Con sus datos completos ya puedes agregar. Vestidos y accesorios están en «Artículo del inventario».</p>
           <KindGrid disabled={busy} onPick={(kind) => void create(kind)} />
         </div>
       </div>
@@ -320,7 +301,7 @@ interface Coverage {
   amount_cents: number; applied_cents: number; remaining_cents: number; status: string
 }
 interface Detail {
-  contract: { id: number; folio: string; status: string; plan_name: string | null; total_cents: number; discount_cents: number; imported: number; notes: string | null }
+  contract: { id: number; folio: string; status: string; session_id: number | null; plan_name: string | null; total_cents: number; discount_cents: number; imported: number; notes: string | null }
   customer: { id: number; name: string; apellido: string; phone: string; wedding_date: string | null; status_id: number | null } | null
   lines: ContractLine[]
   installments: { id: number; pct: number | null; amount_cents: number; due_type: 'fixed' | 'on_pickup'; due_date: string | null }[]
@@ -411,6 +392,7 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
   const signed = ['active', 'paid', 'delivered'].includes(detail.contract.status)
   // Borrador hecho en la ficha: todo se puede cambiar y todavía no es venta.
   const draft = detail.contract.status === 'draft'
+  const cardDraft = draft && detail.contract.session_id === null
   const docOf = (kind: string) => detail.documents.find((d) => d.kind === kind && !d.label)
   const named = detail.documents.filter((d) => d.label)
   const receipts = detail.documents.filter((d) => d.kind === 'receipt')
@@ -479,7 +461,7 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
             folio={detail.contract.folio}
             total={detail.ledger.total_cents}
             paid={detail.ledger.paid_cents}
-            canAdjust={signed}
+            canAdjust={signed || cardDraft}
             onDone={saved}
           />
         </div>

@@ -2,8 +2,8 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { ApiError, UnauthorizedError, get, post } from '../lib/api'
 import { money, parseMoney } from '../lib/format'
 import { useSession } from '../lib/session'
-import { todayLocal } from '../lib/period'
 import { useNavigate } from '../lib/router'
+import { CustomerFields, readCustomer } from '../components/CustomerFields'
 import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
 import { PlanBuilder, emptyPlan, planFrom, readPlan, type PlanDraft } from '../components/PlanBuilder'
@@ -581,123 +581,15 @@ function CartReview({ cart, showPrices, hasAccessories, onClose, onAddAccessorie
   )
 }
 
-/**
- * La máscara del teléfono: "+52 " fijo y diez huecos en grupos de 2-4-4,
- * rellenados de izquierda a derecha con lo que ya se tecleó. Los tres
- * ayudantes son puro texto, sin estado de React, para poder llamarlos desde el
- * mismo `onInput` sin controlar el campo — así el autocompletado del navegador
- * también pasa por aquí y sale bien formateado.
- */
-function formatPhoneMask(digits: string): string {
-  const slots = digits.padEnd(10, '_').split('')
-  const group = (from: number, to: number) => slots.slice(from, to).join('')
-  return `+52 ${group(0, 2)} ${group(2, 6)} ${group(6, 10)}`
-}
-
-/** Todo lo que sigue al «+52» fijo, sin espacios ni huecos: los dígitos reales. */
-function phoneDigitsFromMasked(raw: string): string {
-  const rest = raw.startsWith('+52') ? raw.slice(3) : raw
-  return rest.replace(/\D/g, '')
-}
-
-/** Dónde debe quedar el cursor después de formatear, para que borrar borre el
- * último dígito de verdad y no un espacio o un guion bajo de la máscara. */
-function phoneMaskCaret(digitCount: number): number {
-  if (digitCount <= 2) return 4 + digitCount
-  if (digitCount <= 6) return 5 + digitCount
-  return 6 + digitCount
-}
-
 // ───────────────────────────────────────────────────── datos de novia ──
 function BrideForm({ sessionId, onDone }: { sessionId: number; onDone: () => Promise<void> }) {
   const form = useRef<HTMLFormElement>(null)
-  const today = todayLocal()
-
   return (
     <form ref={form} className="panel" onSubmit={(e) => e.preventDefault()}>
-      {/*
-        Los campos van sin estado de React a propósito: el autocompletado de
-        Chrome llena el DOM sin disparar onChange, y un formulario controlado se
-        queda creyendo que están vacíos. Al guardar se leen del DOM con
-        FormData, que siempre ve lo que la vendedora tiene enfrente.
-      */}
-      <div className="two">
-        <div className="field">
-          <label htmlFor="bride-name">Nombre</label>
-          <input id="bride-name" name="name" type="text" autoComplete="given-name" />
-        </div>
-        <div className="field">
-          <label htmlFor="bride-apellido">Apellido</label>
-          <input id="bride-apellido" name="apellido" type="text" autoComplete="family-name" />
-        </div>
-      </div>
-      <div className="field">
-        <label htmlFor="bride-phone">Teléfono</label>
-        {/*
-          El «+52» es fijo: no se puede borrar, y no viaja con el número. Lo
-          que ve la vendedora es la máscara «+52 __ ____ ____»; lo que se
-          guarda —en el campo oculto que de verdad manda el formulario— son
-          sólo los 10 dígitos, sin prefijo y sin espacios, igual que antes.
-          La máscara arranca en gris (`mask-empty`): en negro se leía como si
-          ya hubiera un número tecleado.
-        */}
-        <input
-          id="bride-phone"
-          className="mask-empty"
-          type="tel"
-          inputMode="numeric"
-          autoComplete="tel"
-          defaultValue={formatPhoneMask('')}
-          onFocus={(e) => {
-            // Si todavía no hay nada tecleado, el cursor arranca después del prefijo.
-            const el = e.currentTarget
-            const n = phoneDigitsFromMasked(el.value).length
-            if (n === 0) el.setSelectionRange(4, 4)
-          }}
-          onInput={(e) => {
-            const el = e.currentTarget
-            const digits = phoneDigitsFromMasked(el.value).slice(0, 10)
-            el.value = formatPhoneMask(digits)
-            el.classList.toggle('mask-empty', digits.length === 0)
-            const caret = phoneMaskCaret(digits.length)
-            el.setSelectionRange(caret, caret)
-            const hidden = el.form?.elements.namedItem('phone')
-            if (hidden instanceof HTMLInputElement) hidden.value = digits
-          }}
-        />
-        <input type="hidden" name="phone" defaultValue="" />
-        <p className="hint">10 dígitos</p>
-      </div>
-      <div className="field">
-        <label htmlFor="bride-wedding">Fecha del evento</label>
-        {/*
-          En su propio renglón, a todo lo ancho: apretada en la columna
-          derecha del par de campos, el calendario nativo abría del lado
-          contrario al que se tocaba —pegado al borde de la pantalla, el
-          navegador lo volteaba para que cupiera—. Con todo el ancho libre
-          alrededor, abre junto al icono que se tocó.
-        */}
-        <input
-          id="bride-wedding"
-          className="mask-empty"
-          name="wedding_date"
-          type="date"
-          min={today}
-          onChange={(e) => e.currentTarget.classList.toggle('mask-empty', !e.currentTarget.value)}
-        />
-        <p className="hint">Déjala vacía sólo si de verdad no hay fecha</p>
-      </div>
-
+      <CustomerFields />
       <ActionButton
         onAction={async () => {
-          const data = new FormData(form.current as HTMLFormElement)
-          const value = (key: string) => String(data.get(key) ?? '').trim()
-          await post(`/sessions/${sessionId}/bride`, {
-            name: value('name'),
-            apellido: value('apellido'),
-            phone: value('phone'),
-            wedding_date: value('wedding_date') || null,
-          })
+          await post(`/sessions/${sessionId}/bride`, readCustomer(form.current as HTMLFormElement))
           await onDone()
         }}
       >

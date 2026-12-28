@@ -43,11 +43,14 @@ describe('todo el inventario se puede escoger', () => {
 })
 
 describe('clienta nueva', () => {
-  it('pide nombre y teléfono, y una boda que no haya pasado', async () => {
+  it('pide nombre, apellido y teléfono de 10 dígitos, y una boda que exista y no haya pasado', async () => {
     const bad = (body: object) => seller.refusal('/api/clients', { name: 'X', phone: '8110004455', ...body })
     expect((await bad({ name: ' ' })).status).toBe(400)
-    expect((await bad({ phone: '123' })).status).toBe(400)
-    expect((await bad({ wedding_date: '2020-01-01' })).status).toBe(400)
+    expect((await bad({})).error).toMatch(/apellido/)
+    expect((await bad({ apellido: 'Y', phone: '123' })).error).toMatch(/10 dígitos/)
+    expect((await bad({ apellido: 'Y', phone: '85235692865982659836459836459834' })).error).toMatch(/10 dígitos/)
+    expect((await bad({ apellido: 'Y', wedding_date: '2027-02-31' })).error).toMatch(/no es válida/)
+    expect((await bad({ apellido: 'Y', wedding_date: '2020-01-01' })).error).toMatch(/anterior a hoy/)
   })
 
   it('se llena, se activa, descuenta del inventario y cuenta en el reporte', async () => {
@@ -83,6 +86,42 @@ describe('clienta nueva', () => {
     // Una sola clienta en la lista, no un renglón por sesión.
     const after = await seller.get<{ results: { customer_id: number }[] }>('/api/clients?q=8110004455')
     expect(after.results.filter((r) => r.customer_id === customer_id)).toHaveLength(1)
+  })
+
+  it('todo el recorrido: agregar, ajustar, puntos, documentos, abonos, más medidas y cambios', async () => {
+    const { folio, customer_id } = await create({ phone: '+52 81 1000 4477' })
+    await seller.post(path(folio, '/lines'), { kind: 'item', item_id: ids['NC-CERO'] })
+    await seller.post(path(folio, '/plan'), { rows: PLAN_40_30_30 })
+
+    // Ajustar el precio, todavía en borrador: el plan sigue sumando el total.
+    const adjusted = await seller.post<Detail & { installments: { amount_cents: number }[]; adjustments: unknown[] }>(
+      path(folio, '/adjust'), { delta_cents: -100_000, reason: 'Precio acordado' })
+    expect(adjusted.contract).toMatchObject({ status: 'draft', total_cents: 900_000 })
+    expect(adjusted.installments.reduce((n, i) => n + i.amount_cents, 0)).toBe(900_000)
+    expect(adjusted.adjustments).toHaveLength(1)
+    // Quitar el vestido dejaría el total en negativo: se dice qué hacer.
+    expect((await seller.refusal(path(folio, `/lines/${adjusted.lines[0]?.id}/remove`))).error).toMatch(/Ajustar/)
+
+    await seller.post(`/api/points/${customer_id}`, { points: 50, reason: 'Bienvenida' })
+    await seller.upload('measurement_sheet', adjusted.contract.id)
+    await seller.upload('contract', adjusted.contract.id)
+    await seller.post(path(folio, '/sign'))
+
+    const pay = async (amount_cents: number) => seller.post('/api/payments', {
+      folio, amount_cents, method: 'cash', file_ids: [await seller.upload('receipt', adjusted.contract.id)],
+    })
+    await pay(360_000)
+    await pay(100_000)
+    await seller.upload('adjustments', adjusted.contract.id)
+
+    const more = await seller.post<Detail>(path(folio, '/lines'), { kind: 'shipping', price_cents: 30_000 })
+    expect(more.contract.total_cents).toBe(930_000)
+    const shipping = more.lines.find((l) => l.line_kind === 'shipping')
+    const end = await seller.post<Detail & { ledger: { paid_cents: number; balance_cents: number }; documents: { kind: string }[]; points_balance: number }>(
+      path(folio, `/lines/${shipping?.id}/remove`))
+    expect(end.ledger).toMatchObject({ paid_cents: 460_000, balance_cents: 440_000 })
+    expect(end.points_balance).toBe(50)
+    expect(end.documents.map((d) => d.kind).sort()).toEqual(['adjustments', 'contract', 'measurement_sheet', 'receipt', 'receipt'])
   })
 
   it('en borrador el vestido se quita y el otro toma su lugar', async () => {

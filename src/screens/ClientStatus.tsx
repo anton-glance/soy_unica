@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { del, get, patch, post } from '../lib/api'
 import { ActionButton } from '../components/ActionButton'
 import { Dialog } from '../components/Dialog'
-import { Field } from '../components/Field'
+import { CustomerFields, readCustomer } from '../components/CustomerFields'
 
 /**
  * El estado que la tienda le pone a mano a una clienta. Es sólo una etiqueta:
@@ -102,42 +102,23 @@ function StatusRow({ status, onChanged }: { status: ClientStatusOption; onChange
 
 export interface CustomerInfo { id: number; name: string; apellido: string; phone: string; wedding_date: string | null }
 
-export interface CustomerForm { name: string; apellido: string; phone: string; wedding: string }
-
-/** Los cuatro datos de una clienta, para darla de alta o corregirla. */
-export function CustomerFields({ form, onChange, minWedding }: { form: CustomerForm; onChange: (form: CustomerForm) => void; minWedding?: string }) {
-  const set = (key: keyof CustomerForm) => (e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...form, [key]: e.target.value })
-  return (
-    <>
-      <div className="two">
-        <Field label="Nombre">{(id) => <input id={id} type="text" value={form.name} onChange={set('name')} />}</Field>
-        <Field label="Apellido">{(id) => <input id={id} type="text" value={form.apellido} onChange={set('apellido')} />}</Field>
-      </div>
-      <div className="two">
-        <Field label="Teléfono" hint="10 dígitos">{(id) => <input id={id} type="tel" value={form.phone} onChange={set('phone')} />}</Field>
-        <Field label="Fecha de boda">{(id) => <input id={id} type="date" min={minWedding} value={form.wedding} onChange={set('wedding')} />}</Field>
-      </div>
-    </>
-  )
-}
-
 /** Corregir los datos de la clienta. Queda en su historial. */
 export function EditCustomer({ customer, onClose, onSaved }: { customer: CustomerInfo; onClose: () => void; onSaved: () => Promise<void> }) {
-  const [form, setForm] = useState<CustomerForm>({ name: customer.name, apellido: customer.apellido, phone: customer.phone, wedding: customer.wedding_date ?? '' })
+  const form = useRef<HTMLFormElement>(null)
   return (
     <Dialog
       title="Datos de la clienta" onCancel={onClose} closeLabel="Cancelar"
       actions={
         <>
           <button type="button" className="btn-quiet" onClick={onClose}>Cancelar</button>
-          <ActionButton disabled={!form.name.trim()} done="Guardado" onAction={async () => {
-            await post(`/clients/${customer.id}/edit`, { name: form.name, apellido: form.apellido, phone: form.phone, wedding_date: form.wedding || null })
+          <ActionButton done="Guardado" onAction={async () => {
+            await post(`/clients/${customer.id}/edit`, readCustomer(form.current as HTMLFormElement, customer))
             await onSaved()
           }}>Guardar</ActionButton>
         </>
       }
     >
-      <CustomerFields form={form} onChange={setForm} />
+      <form ref={form} onSubmit={(e) => e.preventDefault()}><CustomerFields initial={customer} /></form>
     </Dialog>
   )
 }

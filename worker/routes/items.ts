@@ -132,8 +132,14 @@ app.get('/', async (c) => {
   if (unavailable) where.push(UNAVAILABLE)
 
   const columns: Record<string, string> = {
-    code: 'code', name: 'name', kind: 'kind', brand: 'brand', price: 'price_cents',
-    status: 'status', size: 'size', intake: 'intake_date', modified: 'modified_at', quantity: 'quantity',
+    code: 'code', name: 'name',
+    // «Tipo» y «Estado» se ordenan por lo que se lee en la tabla.
+    kind: `CASE kind WHEN 'dress' THEN 'vestido' ELSE kind END`,
+    brand: 'brand', price: 'price_cents',
+    status: `CASE WHEN ${UNAVAILABLE} THEN 'no disponible' WHEN status = 'available' THEN 'disponible' WHEN status = 'retired' THEN 'retirado' ELSE 'viendo ahora' END`,
+    size: 'size', intake: 'intake_date', modified: 'IFNULL(modified_at, intake_date)', quantity: 'quantity',
+    // El costo sólo lo ve la dueña; para las demás cae en código.
+    ...(s.role === 'owner' ? { cost: 'NULLIF(cost_cents, 0)' } : {}),
     // La columna «Fotos» se ordena por cuántas trae; antes caía en código.
     photo: '(SELECT COUNT(*) FROM item_photos p WHERE p.item_id = items.id)',
   }
@@ -152,7 +158,7 @@ app.get('/', async (c) => {
              )) AS photo_ids
        FROM items WHERE ${where.join(' AND ')}
       ORDER BY (${orderBy} IS NULL OR ${orderBy} = '') ASC,
-               ${orderBy} ${dir},
+               ${orderBy} COLLATE NOCASE ${dir},
                code ASC
       LIMIT 5000`,
     ...args,

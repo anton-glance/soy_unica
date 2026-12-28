@@ -2,7 +2,8 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../lib/env'
 import { all, digitsOnly, one, run, stmt } from '../lib/db'
 import { badRequest, conflict, notFound } from '../lib/errors'
-import { isDate, nowIso, todayISO } from '../lib/dates'
+import { nowIso } from '../lib/dates'
+import { readCustomer } from '../lib/customer'
 import { readJson } from '../lib/http'
 import { requireOwner } from '../lib/auth'
 import { auditStmt } from '../lib/audit'
@@ -79,14 +80,7 @@ app.get('/', async (c) => {
 app.post('/', async (c) => {
   const s = c.get('session')
   const body = await readJson<{ name?: string; apellido?: string; phone?: string; wedding_date?: string | null }>(c)
-  const name = String(body.name ?? '').trim()
-  const apellido = String(body.apellido ?? '').trim()
-  const phone = String(body.phone ?? '').trim()
-  const wedding = body.wedding_date || null
-  if (!name) throw badRequest('Falta el nombre.')
-  if (digitsOnly(phone).length < 10) throw badRequest('El teléfono debe traer 10 dígitos.')
-  if (wedding && !isDate(wedding)) throw badRequest('La fecha de boda no es válida.')
-  if (wedding && wedding < todayISO()) throw badRequest('La fecha de boda no puede ser anterior a hoy.')
+  const { name, apellido, phone, wedding_date: wedding } = readCustomer(body)
 
   const folio = await issueFolio(c.env.DB, s.store)
   // Las dos escrituras van juntas: nunca queda una clienta sin su contrato.
@@ -200,15 +194,7 @@ app.post('/:id{[0-9]+}/edit', async (c) => {
   const s = c.get('session')
   const customer = await loadCustomer(c.env.DB, s.store, Number(c.req.param('id')))
   const body = await readJson<{ name?: string; apellido?: string; phone?: string; wedding_date?: string | null }>(c)
-  const next = {
-    name: String(body.name ?? customer.name).trim(),
-    apellido: String(body.apellido ?? customer.apellido).trim(),
-    phone: String(body.phone ?? customer.phone).trim(),
-    wedding_date: body.wedding_date === undefined ? customer.wedding_date : body.wedding_date || null,
-  }
-  if (!next.name) throw badRequest('Falta el nombre.')
-  if (next.phone !== customer.phone && digitsOnly(next.phone).length < 10) throw badRequest('El teléfono debe traer 10 dígitos.')
-  if (next.wedding_date && !isDate(next.wedding_date)) throw badRequest('La fecha del evento no es válida.')
+  const next = readCustomer(body, customer)
 
   const LABEL = { name: 'nombre', apellido: 'apellido', phone: 'teléfono', wedding_date: 'fecha de boda' }
   const changed = (Object.keys(LABEL) as (keyof typeof LABEL)[]).filter((k) => next[k] !== customer[k])

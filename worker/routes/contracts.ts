@@ -247,8 +247,10 @@ app.post('/:folio/progress', async (c) => {
 app.post('/:folio/adjust', async (c) => {
   const s = c.get('session')
   const contract = await loadContract(c.env.DB, s.store, c.req.param('folio'))
-  if (!['active', 'paid', 'delivered'].includes(contract.status)) {
-    throw conflict('Sólo se puede ajustar el valor de un contrato ya firmado.')
+  // También en el borrador que se arma en la ficha. El de una sesión de venta no:
+  // ahí el precio se mueve con el descuento, en su paso de condiciones.
+  if (!['active', 'paid', 'delivered'].includes(contract.status) && !isCardDraft(contract)) {
+    throw conflict('Este contrato todavía no se firma: su valor se cambia en la sesión de venta.')
   }
   const body = await readJson<{ delta_cents?: number; reason?: string }>(c)
   const delta = Math.trunc(Number(body.delta_cents))
