@@ -14,7 +14,6 @@ import { PROGRESS_STEPS, hotelCharge, progressProblem, type Progress } from '../
 import { nowIso, todayISO } from '../lib/dates'
 import { renderTemplate, scheduleAsSentence } from '../lib/template'
 import { paidCents, recalculate, replacePlanStmts, rescheduleStmts } from '../lib/contractMoney'
-import { centsToMXN } from '../lib/money'
 import { pointsBalance } from '../lib/points'
 import { contractTimeline } from '../lib/timeline'
 
@@ -171,8 +170,7 @@ app.post('/:folio/plan', async (c) => {
     throw conflict('Este contrato todavía no se firma: su plan se arma en la sesión de venta.')
   }
   const body = await readJson<PlanInput>(c)
-  const discount = readDiscount(body.discount_cents, contract)
-  const total = contract.total_cents + contract.discount_cents - discount
+  const total = contract.total_cents
   await assertCoversPaid(c.env.DB, contract.id, total)
   const { schedule, name } = parsePlan(body.rows, total)
   const before = await all<{ seq: number; due_type: string; due_date: string | null; amount_cents: number; pct: number | null }>(
@@ -180,12 +178,11 @@ app.post('/:folio/plan', async (c) => {
 
   await c.env.DB.batch([
     ...replacePlanStmts(c.env.DB, contract.id, schedule),
-    stmt(c.env.DB, `UPDATE contracts SET plan_id = NULL, plan_name = ?, discount_cents = ?, total_cents = ?, schedule_generated_on = ?, updated_at = ? WHERE id = ?`,
-      name, discount, total, todayISO(), nowIso(), contract.id),
+    stmt(c.env.DB, `UPDATE contracts SET plan_id = NULL, plan_name = ?, schedule_generated_on = ?, updated_at = ? WHERE id = ?`,
+      name, todayISO(), nowIso(), contract.id),
     auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'plan',
-      before: { schedule: before, discount_cents: contract.discount_cents, total_cents: contract.total_cents },
-      after: { schedule, discount_cents: discount, total_cents: total,
-        summary: `${scheduleAsSentence(schedule)}${discount !== contract.discount_cents ? ` · descuento ${centsToMXN(discount)}` : ''}` } }),
+      before: { schedule: before, total_cents: total },
+      after: { schedule, total_cents: total, summary: scheduleAsSentence(schedule) } }),
   ])
   await recalculate(c.env.DB, contract.id)
   return c.json(await freshDetail(c.env.DB, s.store, contract.folio))
@@ -212,13 +209,6 @@ app.post('/:folio/sign', async (c) => {
   return c.json(await freshDetail(c.env.DB, s.store, contract.folio))
 })
 
-/** El descuento: en pesos, sin pasarse de lo que cuesta todo. */
-export function readDiscount(raw: unknown, contract: { total_cents: number; discount_cents: number }): number {
-  const cents = raw === undefined ? contract.discount_cents : Math.trunc(Number(raw))
-  if (!Number.isFinite(cents) || cents < 0) throw badRequest('El descuento no es válido.')
-  if (cents > contract.total_cents + contract.discount_cents) throw badRequest('El descuento no puede ser mayor que el total.')
-  return cents
-}
 
 /** El avance del vestido en este contrato: costura, aviso y entrega. */
 app.post('/:folio/progress', async (c) => {

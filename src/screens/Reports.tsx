@@ -4,6 +4,7 @@ import { dateMX, money } from '../lib/format'
 import { useNavigate } from '../lib/router'
 import { Screen } from '../components/Screen'
 import { PERIODS, rangeFor, todayLocal, type PeriodKey } from '../lib/period'
+import { DateInput } from '../components/DateInput'
 
 interface Pick { code: string; name: string }
 interface AddedAfter { description: string; price_cents: number; added_at: string }
@@ -107,11 +108,11 @@ export function Reports() {
           <div className="row" style={{ alignItems: 'flex-end', marginBottom: 'var(--space-9)' }}>
             <div className="field" style={{ margin: 0 }}>
               <label htmlFor="rep-from">Desde</label>
-              <input id="rep-from" type="date" max={today} value={custom.from} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} />
+              <DateInput id="rep-from" max={today} value={custom.from} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} />
             </div>
             <div className="field" style={{ margin: 0 }}>
               <label htmlFor="rep-to">Hasta</label>
-              <input id="rep-to" type="date" max={today} value={custom.to} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} />
+              <DateInput id="rep-to" max={today} value={custom.to} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} />
             </div>
             <button type="button" className="btn-main" disabled={!!customError} onClick={() => setRange([custom.from, custom.to])}>
               Aplicar

@@ -92,12 +92,13 @@ describe('el plan de cada clienta', () => {
     expect(d.timeline.some((e) => e.kind === 'plan')).toBe(true)
   })
 
-  it('un descuento no puede dejar el total debajo de lo pagado', async () => {
+  it('el plan ya no lleva descuento: no cambia el total ni acepta uno menor', async () => {
     const { contract } = await detail()
     const refusal = await seller.refusal(`/api/contracts/${folio}/plan`, {
-      discount_cents: contract.total_cents + contract.discount_cents - 100, rows: [{ amount_cents: 100, due_type: 'on_pickup' }],
+      discount_cents: contract.total_cents - 100, rows: [{ amount_cents: 100, due_type: 'on_pickup' }],
     })
     expect(refusal.status).toBe(409)
+    expect((await detail()).contract).toMatchObject({ total_cents: contract.total_cents, discount_cents: contract.discount_cents })
   })
 
   it('ya no hay plantillas de planes en Ajustes', async () => {

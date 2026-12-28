@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { PERIODS, todayLocal } from '../lib/period'
 import { NO_DATES, customProblem, toggle, type DateFilter } from '../lib/clientFilter'
 import { Field } from './Field'
+import { DateInput } from './DateInput'
 
 const WIDTH = 300
 
@@ -91,8 +92,8 @@ export function DateColumnFilter({ label, value, onChange }: { label: string; va
       ))}
       {custom && (
         <div className="col-filter__dates">
-          <Field label="Desde">{(id) => <input id={id} type="date" max={value.to && value.to < today ? value.to : today} value={value.from} onChange={(e) => onChange({ ...value, from: e.target.value })} />}</Field>
-          <Field label="Hasta">{(id) => <input id={id} type="date" min={value.from || undefined} max={today} value={value.to} onChange={(e) => onChange({ ...value, to: e.target.value })} />}</Field>
+          <Field label="Desde">{(id) => <DateInput id={id} max={value.to && value.to < today ? value.to : today} value={value.from} onChange={(e) => onChange({ ...value, from: e.target.value })} />}</Field>
+          <Field label="Hasta">{(id) => <DateInput id={id} min={value.from || undefined} max={today} value={value.to} onChange={(e) => onChange({ ...value, to: e.target.value })} />}</Field>
           {problem && <p className={value.from && value.to ? 'err' : 'muted'} role="status">{problem}</p>}
         </div>
       )}

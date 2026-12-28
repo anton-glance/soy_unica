@@ -1,6 +1,6 @@
 import { customerProblem, phoneDigits, type CustomerData } from '../../shared/customer'
 import { badRequest } from './errors'
-import { todayISO } from './dates'
+import { todayMX } from './dates'
 
 /**
  * Los datos de una clienta tal como llegan, ya revisados. Con `before` se está
@@ -16,7 +16,7 @@ export function readCustomer(body: { [K in keyof CustomerData]?: unknown }, befo
     phone: before && phone === before.phone ? phone : phoneDigits(phone),
     wedding_date: body.wedding_date === undefined ? before?.wedding_date ?? null : body.wedding_date ? String(body.wedding_date) : null,
   }
-  const problem = customerProblem(next, todayISO(), before)
+  const problem = customerProblem(next, todayMX(), before)
   if (problem) throw badRequest(problem.message)
   return next
 }

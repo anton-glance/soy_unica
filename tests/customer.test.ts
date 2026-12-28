@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { todayMX } from '../worker/lib/dates'
 import { customerProblem, isCalendarDate, phoneDigits } from '../shared/customer'
 
 const today = '2026-12-28'
@@ -22,6 +23,14 @@ describe('los datos de una clienta', () => {
     expect(customerProblem({ ...old, phone: '123' }, today, old)?.field).toBe('phone')
     expect(field({ apellido: '' }, good)).toBe('apellido')
     expect(field({ wedding_date: '0592-02-28' }, good)).toBe('wedding_date')
+    // Una fecha nueva, también al corregir: de hoy en adelante.
+    expect(field({ wedding_date: '2026-12-27' }, good)).toBe('wedding_date')
+    expect(field({ wedding_date: today }, good)).toBeNull()
+  })
+
+  it('«hoy» es el día de la tienda, no el de Londres', () => {
+    expect(todayMX(new Date('2026-12-29T03:00:00Z'))).toBe('2026-12-28')
+    expect(todayMX(new Date('2026-12-29T06:00:00Z'))).toBe('2026-12-29')
   })
 
   it('el 52 del país no cuenta y el 31 de febrero no existe', () => {

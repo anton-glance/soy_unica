@@ -9,6 +9,7 @@ export interface CustomerData { name: string; apellido: string; phone: string; w
 export interface CustomerProblem { field: keyof CustomerData; message: string }
 
 export const NAME_MAX = 60
+export const WEDDING_EARLY = 'La fecha del evento no puede ser anterior a hoy.'
 /** Una boda a más de diez años es un año mal tecleado. */
 const YEARS = 10
 export const weddingMax = (today: string): string => addMonths(today, YEARS * 12)
@@ -29,7 +30,7 @@ export function isCalendarDate(value: unknown): value is string {
 /**
  * Lo primero que está mal, o null. Al corregir (`before`) sólo se revisa lo que
  * cambió: hay clientas importadas sin apellido o sin teléfono, y su boda ya
- * pudo haber pasado.
+ * pudo haber pasado. Una fecha nueva siempre es de hoy en adelante.
  */
 export function customerProblem(next: CustomerData, today: string, before?: CustomerData): CustomerProblem | null {
   const changed = (field: keyof CustomerData) => !before || (next[field] ?? '') !== (before[field] ?? '')
@@ -43,8 +44,8 @@ export function customerProblem(next: CustomerData, today: string, before?: Cust
   const wedding = next.wedding_date
   if (wedding && changed('wedding_date')) {
     if (!isCalendarDate(wedding)) return { field: 'wedding_date', message: 'La fecha del evento no es válida.' }
-    if (!before && wedding < today) return { field: 'wedding_date', message: 'La fecha del evento no puede ser anterior a hoy.' }
-    if (wedding > weddingMax(today) || wedding < addMonths(today, -YEARS * 12)) return { field: 'wedding_date', message: 'Revisa el año de la fecha del evento.' }
+    if (wedding < today) return { field: 'wedding_date', message: WEDDING_EARLY }
+    if (wedding > weddingMax(today)) return { field: 'wedding_date', message: 'Revisa el año de la fecha del evento.' }
   }
   return null
 }

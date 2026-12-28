@@ -130,9 +130,9 @@ function Pins({ users }: { users: SettingsData['users'] }) {
         const confirm = confirms[user.id] ?? ''
         const mismatch = confirm.length > 0 && pin !== confirm
         return (
-          <div key={user.id} className="inv-bar" style={{ alignItems: 'center', marginBottom: 'var(--space-5)', flexWrap: 'wrap' }}>
-            <div style={{ minWidth: 190 }}>{roleLabel(user)}</div>
-            <div className="field" style={{ minWidth: 160 }}>
+          <div key={user.id} className="nip-row">
+            <div className="nip-row__who">{roleLabel(user)}</div>
+            <div className="field">
               <input
                 type="password"
                 inputMode="numeric"
@@ -142,7 +142,7 @@ function Pins({ users }: { users: SettingsData['users'] }) {
                 aria-label={`Nuevo NIP de ${user.name}`}
               />
             </div>
-            <div className="field" style={{ minWidth: 160 }}>
+            <div className="field">
               <input
                 type="password"
                 inputMode="numeric"
@@ -164,7 +164,7 @@ function Pins({ users }: { users: SettingsData['users'] }) {
             >
               Cambiar
             </ActionButton>
-            {mismatch && <p className="err" role="alert" style={{ margin: 0, width: '100%' }}>Los NIP no coinciden.</p>}
+            {mismatch && <p className="err" role="alert">Los NIP no coinciden.</p>}
           </div>
         )
       })}

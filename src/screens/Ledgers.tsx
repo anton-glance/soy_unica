@@ -5,6 +5,8 @@ import { useNavigate } from '../lib/router'
 import { Screen } from '../components/Screen'
 import { RowDelete } from '../components/RowDelete'
 import { PERIODS, rangeFor, todayLocal, type PeriodKey } from '../lib/period'
+import { ScrollTable } from '../components/ScrollTable'
+import { DateInput } from '../components/DateInput'
 
 /**
  * El mismo selector de periodo que Reports, para el rollo completo de pagos
@@ -40,11 +42,11 @@ function PeriodBar({ p }: { p: ReturnType<typeof usePeriod> }) {
         <div className="row" style={{ alignItems: 'flex-end', marginBottom: 'var(--space-9)' }}>
           <div className="field" style={{ margin: 0 }}>
             <label htmlFor="ld-from">Desde</label>
-            <input id="ld-from" type="date" max={p.today} value={p.custom.from} onChange={(e) => p.setCustom((c) => ({ ...c, from: e.target.value }))} />
+            <DateInput id="ld-from" max={p.today} value={p.custom.from} onChange={(e) => p.setCustom((c) => ({ ...c, from: e.target.value }))} />
           </div>
           <div className="field" style={{ margin: 0 }}>
             <label htmlFor="ld-to">Hasta</label>
-            <input id="ld-to" type="date" max={p.today} value={p.custom.to} onChange={(e) => p.setCustom((c) => ({ ...c, to: e.target.value }))} />
+            <DateInput id="ld-to" max={p.today} value={p.custom.to} onChange={(e) => p.setCustom((c) => ({ ...c, to: e.target.value }))} />
           </div>
           <button type="button" className="btn-main" disabled={!!p.customError} onClick={() => p.setRange([p.custom.from, p.custom.to])}>
             Aplicar
@@ -90,7 +92,7 @@ export function PaymentsLedger() {
       title="Todos los pagos"
       onBack={() => navigate('/')}
       backLabel="Regresar al inicio"
-      right={<a className="btn-quiet" href={`/api/payments/export?from=${p.range[0]}&to=${p.range[1]}`}>Exportar CSV</a>}
+      right={<a className="btn-quiet" href={`/api/payments/export?from=${p.range[0]}&to=${p.range[1]}`}>Exportar<span className="wide-only"> CSV</span></a>}
     >
       <div className="wrap">
         <p className="lede">Cada abono registrado en esta sucursal en el periodo, cancelados incluidos.</p>
@@ -101,7 +103,7 @@ export function PaymentsLedger() {
           Recibido: <span className="mono">{money(total)}</span>
         </p>
 
-        <div>
+        <ScrollTable>
           <table className="tbl">
             <thead>
               <tr>
@@ -126,7 +128,7 @@ export function PaymentsLedger() {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       </div>
     </Screen>
   )
@@ -162,7 +164,7 @@ export function ExpensesLedger() {
       title="Todos los gastos"
       onBack={() => navigate('/')}
       backLabel="Regresar al inicio"
-      right={<a className="btn-quiet" href={`/api/expenses/export?from=${p.range[0]}&to=${p.range[1]}`}>Exportar CSV</a>}
+      right={<a className="btn-quiet" href={`/api/expenses/export?from=${p.range[0]}&to=${p.range[1]}`}>Exportar<span className="wide-only"> CSV</span></a>}
     >
       <div className="wrap">
         <p className="lede">Cada gasto registrado en esta sucursal en el periodo.</p>
@@ -173,7 +175,7 @@ export function ExpensesLedger() {
           Gastado: <span className="mono">{money(total)}</span>
         </p>
 
-        <div>
+        <ScrollTable>
           <table className="tbl">
             <thead>
               <tr><th>Fecha</th><th>Categoría</th><th>Monto</th><th>Proveedor</th><th>Nota</th><th aria-label="Eliminar" /></tr>
@@ -185,7 +187,7 @@ export function ExpensesLedger() {
                   <td className="model">{r.category}</td>
                   <td className="mono">{money(r.amount_cents)}</td>
                   <td>{r.vendor ?? '—'}</td>
-                  <td>{r.note ?? '—'}</td>
+                  <td className="tbl__long">{r.note ?? '—'}</td>
                   <RowDelete path={`/expenses/${r.id}`} onDeleted={load} />
                 </tr>
               ))}
@@ -194,7 +196,7 @@ export function ExpensesLedger() {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       </div>
     </Screen>
   )
