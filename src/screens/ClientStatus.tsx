@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { del, get, patch, post } from '../lib/api'
 import { ActionButton } from '../components/ActionButton'
-import { Dialog } from '../components/Dialog'
+import { Dialog, DialogCancel } from '../components/Dialog'
+import { useFormDirty, useUnsaved } from '../lib/unsaved'
 import { CustomerFields, readCustomer } from '../components/CustomerFields'
 
 /**
@@ -47,6 +48,7 @@ export function StatusSettings() {
   const [statuses, setStatuses] = useState<ClientStatusOption[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [name, setName] = useState('')
+  useUnsaved(name.trim() !== '')
   const load = useCallback(async () => {
     try {
       setStatuses((await get<{ statuses: ClientStatusOption[] }>('/clients/statuses')).data.statuses)
@@ -78,6 +80,7 @@ export function StatusSettings() {
 
 function StatusRow({ status, onChanged }: { status: ClientStatusOption; onChanged: () => Promise<void> }) {
   const [name, setName] = useState(status.name)
+  useUnsaved(name.trim() !== status.name)
   const dirty = name.trim() !== '' && name.trim() !== status.name
   return (
     <div className="status-row">
@@ -102,12 +105,13 @@ export interface CustomerInfo { id: number; name: string; apellido: string; phon
 /** Corregir los datos de la clienta. Queda en su historial. */
 export function EditCustomer({ customer, onClose, onSaved }: { customer: CustomerInfo; onClose: () => void; onSaved: () => Promise<void> }) {
   const form = useRef<HTMLFormElement>(null)
+  const dirty = useFormDirty(form)
   return (
     <Dialog
-      title="Datos de la clienta" onCancel={onClose} closeLabel="Cancelar"
+      title="Datos de la clienta" onCancel={onClose} dirty={dirty} closeLabel="Cancelar"
       actions={
         <>
-          <button type="button" className="btn-quiet" onClick={onClose}>Cancelar</button>
+          <DialogCancel />
           <ActionButton done="Guardado" onAction={async () => {
             await post(`/clients/${customer.id}/edit`, readCustomer(form.current as HTMLFormElement, customer))
             await onSaved()

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { get, post } from '../lib/api'
 import { dateTimeMX } from '../lib/format'
 import { ExportError, cachedPhotoCount, clearPhotoCache, downloadAll, saveBlob, savedProgress, uploadSheetsToDrive, type Progress } from '../lib/exportJob'
+import { ActionButton } from '../components/ActionButton'
 
 /**
  * «Respaldo y exportación», en Ajustes, después de Almacenamiento:
@@ -210,16 +211,15 @@ function DriveBackup() {
             {busy && busy.fraction < 1
               ? <button type="button" className="btn-quiet" onClick={() => { stop.current = true }}>Detener</button>
               : <button type="button" className="btn-main" onClick={() => void backupNow()}>Sincronizar ahora</button>}
-            <button
-              type="button" className="btn-link" disabled={Boolean(busy && busy.fraction < 1)}
-              onClick={async () => {
-                if (!window.confirm('¿Desconectar Google Drive?')) return
+            <ActionButton
+              className="btn-link" disabled={Boolean(busy && busy.fraction < 1)} confirm="¿Desconectar Google Drive?" done="Desconectado"
+              onAction={async () => {
                 await post('/gdrive/disconnect')
                 await load()
               }}
             >
               Desconectar
-            </button>
+            </ActionButton>
           </div>
         </>
       )}

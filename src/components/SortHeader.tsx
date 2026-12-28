@@ -5,11 +5,11 @@ import type { ReactNode } from 'react'
  * nombre, y a la derecha las dos puntas ⌃⌄, que se vuelven flecha hacia arriba o
  * hacia abajo en la columna que manda. Tocar el nombre o la flecha ordena.
  */
-export function SortHeader({ label, filter, dir, onSort }: {
-  label: string; filter?: ReactNode; dir: 'asc' | 'desc' | null; onSort: (dir: 'asc' | 'desc') => void
+export function SortHeader({ label, filter, dir, shrink, onSort }: {
+  label: string; filter?: ReactNode; dir: 'asc' | 'desc' | null; shrink?: number | undefined; onSort: (dir: 'asc' | 'desc') => void
 }) {
   return (
-    <th aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'} onClick={() => onSort(dir === 'asc' ? 'desc' : 'asc')}>
+    <th data-shrink={shrink} aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'} onClick={() => onSort(dir === 'asc' ? 'desc' : 'asc')}>
       <span className="th-sort">
         {filter}
         <button type="button" className={`th-sort__btn${dir ? ' is-on' : ''}`}>

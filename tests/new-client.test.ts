@@ -112,6 +112,9 @@ describe('clienta nueva', () => {
     expect(adjusted.contract).toMatchObject({ status: 'active', total_cents: 900_000 })
     expect(adjusted.installments.reduce((n, i) => n + i.amount_cents, 0)).toBe(900_000)
     expect(adjusted.adjustments).toHaveLength(1)
+    // Y sale como un renglón más en el contrato impreso.
+    const { contract_body } = await seller.get<{ contract_body: string }>(path(folio, '/print'))
+    expect(contract_body).toContain('Ajuste: Precio acordado — -$1,000')
     // Quitar el vestido dejaría el total en negativo: se dice qué hacer.
     expect((await seller.refusal(path(folio, `/lines/${adjusted.lines[0]?.id}/remove`))).error).toMatch(/Ajustar/)
 

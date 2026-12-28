@@ -2,8 +2,10 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { get, post } from '../lib/api'
 import { dateTimeMX, money, parseMoney } from '../lib/format'
 import { ActionButton } from '../components/ActionButton'
-import { Dialog } from '../components/Dialog'
+import { useDiscard } from '../components/Confirm'
+import { Dialog, DialogCancel } from '../components/Dialog'
 import { Field } from '../components/Field'
+import { useUnsaved } from '../lib/unsaved'
 
 /**
  * Piezas de la ficha de la clienta: el total con su «Ajustar», los puntos y el
@@ -58,6 +60,10 @@ export function ContractTotal({ folio, total, paid, canAdjust, onDone }: {
   const after = total + sign * cents
   const belowPaid = sign === -1 && after < paid
 
+  const typing = open && amount.trim() !== ''
+  useUnsaved(typing)
+  const { leave, question } = useDiscard(() => typing)
+
   function reset() { setOpen(false); setAsking(false); setAmount(''); setReason(''); setSign(1) }
 
   return (
@@ -65,7 +71,7 @@ export function ContractTotal({ folio, total, paid, canAdjust, onDone }: {
       <div className="total-line">
         <p className="big-figure">Total: <span className="mono">{money(total)}</span></p>
         {canAdjust && (
-          <button type="button" className="btn-link" onClick={() => (open ? reset() : setOpen(true))}>
+          <button type="button" className="btn-link" onClick={() => (open ? leave(reset) : setOpen(true))}>
             {open ? 'Cancelar' : 'Ajustar'}
           </button>
         )}
@@ -85,12 +91,13 @@ export function ContractTotal({ folio, total, paid, canAdjust, onDone }: {
       {asking && (
         <Dialog
           title="Cambiar el valor del contrato"
-          onCancel={() => { setAsking(false); setReason('') }}
+          onCancel={reset}
+          dirty
           closeLabel="Cancelar"
           narrow
           actions={
             <>
-              <button type="button" className="btn-quiet" onClick={() => { setAsking(false); setReason('') }}>Cancelar</button>
+              <DialogCancel />
               <ActionButton
                 disabled={!reason.trim()}
                 done="Ajuste aplicado"
@@ -117,6 +124,7 @@ export function ContractTotal({ folio, total, paid, canAdjust, onDone }: {
           </Field>
         </Dialog>
       )}
+      {question}
     </>
   )
 }
@@ -133,6 +141,7 @@ export interface TimelineEntry { at: string; kind: string; text: string; by: str
 export function ContractLog({ folio, timeline }: { folio: string; timeline: TimelineEntry[] }) {
   const [entries, setEntries] = useState(timeline)
   const [text, setText] = useState('')
+  useUnsaved(text.trim() !== '')
   useEffect(() => { setEntries(timeline) }, [timeline])
 
   return (
@@ -189,6 +198,7 @@ export function PointsPanel({ customerId, onChange, onSaved, showFeed = false }:
   const [amount, setAmount] = useState('')
   const [reason, setReason] = useState('')
   const [toast, setToast] = useState<string | null>(null)
+  useUnsaved(amount.trim() !== '')
 
   useEffect(() => {
     void get<{ balance: number; entries: PointsEntry[] }>(`/points/${customerId}`)

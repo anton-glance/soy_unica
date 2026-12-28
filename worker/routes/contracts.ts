@@ -86,8 +86,8 @@ export async function contractDetail(db: D1Database, store: string, contract: Co
      LIMIT 1`,
     contract.id)
   const seller = await one<{ name: string }>(db, `SELECT name FROM users WHERE id = ?`, contract.seller_id)
-  const storeRow = await one<{ name: string; address: string; hotel_daily_cents: number; hotel_free_days: number; late_fee_pct: number; min_days_before_wedding: number }>(
-    db, `SELECT name, address, hotel_daily_cents, hotel_free_days, late_fee_pct, min_days_before_wedding FROM stores WHERE id = ?`, store)
+  const storeRow = await one<{ name: string; address: string; hotel_daily_cents: number; hotel_free_days: number; late_fee_pct: number }>(
+    db, `SELECT name, address, hotel_daily_cents, hotel_free_days, late_fee_pct FROM stores WHERE id = ?`, store)
 
   const today = todayISO()
   const ledger = buildLedger(contract.total_cents, installments, payments, today)
@@ -284,8 +284,13 @@ app.get('/:folio/print', async (c) => {
     anticipo_cents: schedule[0]?.amount_cents ?? 0,
     plan_name: contract.plan_name ?? '',
     schedule,
-    accessories: detail.lines.filter((l) => l.line_kind !== 'dress')
-      .map((l) => ({ ...l, description: l.note ? `${l.description}: ${l.note.replace(/\s+/g, ' ')}` : l.description })),
+    accessories: [
+      ...detail.lines.filter((l) => l.line_kind !== 'dress')
+        .map((l) => ({ ...l, description: l.note ? `${l.description}: ${l.note.replace(/\s+/g, ' ')}` : l.description })),
+      // Los ajustes al total también se imprimen: así la lista suma lo que dice el contrato.
+      ...[...detail.adjustments].reverse()
+        .map((a) => ({ description: `Ajuste: ${a.reason.replace(/\s+/g, ' ')}`, price_cents: a.delta_cents })),
+    ],
     store: detail.store?.name ?? '',
     address: detail.store?.address ?? '',
     folio: contract.folio,
