@@ -82,10 +82,6 @@ function DownloadAll() {
 
   return (
     <div className="subpanel subpanel--first">
-      <p className="muted">
-        Descarga toda la información de las dos sucursales en un archivo ZIP: inventario, clientas, ventas, pagos y gastos
-        en Excel, con todas las fotos ordenadas en carpetas.
-      </p>
       {progress && !done && (running || cached > 0) && (
         <div className="progress-block">
           <Bar fraction={progress.fraction} />
@@ -104,7 +100,7 @@ function DownloadAll() {
           <button type="button" className="btn-quiet" onClick={() => abort.current?.abort()}>Pausar</button>
         ) : (
           <button type="button" className="btn-main" onClick={() => void start()}>
-            {error || (cached > 0 && !done) ? 'Continuar la descarga' : 'Descargar todo'}
+            {error || (cached > 0 && !done) ? 'Continuar la descarga' : 'Descargar todo (ZIP)'}
           </button>
         )}
       </div>

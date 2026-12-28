@@ -56,7 +56,6 @@ export function Expenses() {
   return (
     <Screen title="Registrar gasto" onBack={() => navigate('/')} backLabel="Regresar al inicio">
       <div className="wrap">
-        <p className="lede">Primero la foto del comprobante, luego el monto y el motivo. Tres toques y listo.</p>
         {loadError && <p className="err" role="alert">{loadError}</p>}
 
         <div className="panel">

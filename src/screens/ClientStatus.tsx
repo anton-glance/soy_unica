@@ -59,13 +59,10 @@ export function StatusSettings() {
 
   return (
     <div className="panel">
-      <h3 style={{ marginBottom: 'var(--space-6)' }}>Estados de clientas</h3>
-      <p className="lede">Son sólo etiquetas: no cambian contratos, pagos ni inventario. Hasta {MAX_STATUSES}.</p>
+      <h3 style={{ marginBottom: 'var(--space-6)' }}>Estados de clientas (máximo {MAX_STATUSES})</h3>
       {error && <p className="err">{error}</p>}
       {statuses?.map((s) => <StatusRow key={`${s.id}:${s.name}`} status={s} onChanged={load} />)}
-      {statuses && (statuses.length >= MAX_STATUSES
-        ? <p className="muted">Ya hay {MAX_STATUSES}, que es el máximo. Quita o renombra alguno.</p>
-        : (
+      {statuses && statuses.length < MAX_STATUSES && (
           <div className="status-row">
             <input type="text" maxLength={40} placeholder="Nuevo estado" aria-label="Nuevo estado" value={name} onChange={(e) => setName(e.target.value)} />
             <ActionButton disabled={!name.trim()} done="Agregado" onAction={async () => {
@@ -74,7 +71,7 @@ export function StatusSettings() {
               await load()
             }}>Agregar</ActionButton>
           </div>
-        ))}
+      )}
     </div>
   )
 }

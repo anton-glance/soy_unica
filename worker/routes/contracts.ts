@@ -4,9 +4,8 @@ import type { AppEnv } from '../lib/env'
 import { all, one, run, stmt } from '../lib/db'
 import { auditStmt } from '../lib/audit'
 import { badRequest, conflict, notFound } from '../lib/errors'
-import { addLine, assertCoversPaid, editLine, isCardDraft, removeLine, type LineBody, type LineRow } from '../lib/lines'
+import { activateCard, addLine, assertCoversPaid, cardSaleStmts, editLine, isCard, removeLine, type LineBody, type LineRow } from '../lib/lines'
 import { parsePlan, type PlanInput } from '../lib/schedule'
-import { activateStmts, assertSignable, recordCardSaleStmts } from '../lib/signing'
 import { deleteIfUnlinked } from '../lib/files'
 import { requireOwner } from '../lib/auth'
 import { buildLedger, suggestedLateFee, type InstallmentRow, type PaymentRow } from '../lib/payments'
@@ -43,6 +42,10 @@ export interface ContractFull extends Progress {
 export async function loadContract(db: D1Database, store: string, folio: string): Promise<ContractFull> {
   const contract = await one<ContractFull>(db, `SELECT * FROM contracts WHERE folio = ? AND store_id = ? AND deleted_at IS NULL`, folio, store)
   if (!contract) throw notFound('No se encontró ese folio en esta sucursal.')
+  if (contract.status === 'draft' && isCard(contract)) {
+    await activateCard(db, contract)
+    return loadContract(db, store, folio)
+  }
   return contract
 }
 
@@ -166,7 +169,7 @@ app.post('/:folio/lines/:lineId{[0-9]+}/remove', async (c) => {
 app.post('/:folio/plan', async (c) => {
   const s = c.get('session')
   const contract = await loadContract(c.env.DB, s.store, c.req.param('folio'))
-  if (!['active', 'paid', 'delivered'].includes(contract.status) && !isCardDraft(contract)) {
+  if (!['active', 'paid', 'delivered'].includes(contract.status)) {
     throw conflict('Este contrato todavía no se firma: su plan se arma en la sesión de venta.')
   }
   const body = await readJson<PlanInput>(c)
@@ -187,28 +190,6 @@ app.post('/:folio/plan', async (c) => {
   await recalculate(c.env.DB, contract.id)
   return c.json(await freshDetail(c.env.DB, s.store, contract.folio))
 })
-
-/**
- * Firmar desde la ficha: lo mismo que en la sesión de venta. Aquí es donde se
- * vuelve venta y se descuenta del inventario.
- */
-app.post('/:folio/sign', async (c) => {
-  const s = c.get('session')
-  const contract = await loadContract(c.env.DB, s.store, c.req.param('folio'))
-  if (contract.status !== 'draft') throw conflict('Ese contrato ya no es un borrador.')
-  if (!isCardDraft(contract)) throw conflict('Este contrato se firma en su sesión de venta.')
-  const lines = await one<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM contract_items WHERE contract_id = ?`, contract.id)
-  if (!lines?.n) throw conflict('Agrega primero lo que se lleva.')
-  await assertSignable(c.env.DB, contract)
-  const now = nowIso()
-  await c.env.DB.batch([
-    ...recordCardSaleStmts(c.env.DB, s, contract, now),
-    ...(await activateStmts(c.env.DB, s, contract, now)),
-  ])
-  await recalculate(c.env.DB, contract.id)
-  return c.json(await freshDetail(c.env.DB, s.store, contract.folio))
-})
-
 
 /** El avance del vestido en este contrato: costura, aviso y entrega. */
 app.post('/:folio/progress', async (c) => {
@@ -237,9 +218,7 @@ app.post('/:folio/progress', async (c) => {
 app.post('/:folio/adjust', async (c) => {
   const s = c.get('session')
   const contract = await loadContract(c.env.DB, s.store, c.req.param('folio'))
-  // También en el borrador que se arma en la ficha. El de una sesión de venta no:
-  // ahí el precio se mueve con el descuento, en su paso de condiciones.
-  if (!['active', 'paid', 'delivered'].includes(contract.status) && !isCardDraft(contract)) {
+  if (!['active', 'paid', 'delivered'].includes(contract.status)) {
     throw conflict('Este contrato todavía no se firma: su valor se cambia en la sesión de venta.')
   }
   const body = await readJson<{ delta_cents?: number; reason?: string }>(c)
@@ -259,6 +238,7 @@ app.post('/:folio/adjust', async (c) => {
       contract.id, s.store, delta, reason, contract.total_cents, after, s.userId),
     stmt(c.env.DB, `UPDATE contracts SET total_cents = ?, updated_at = ? WHERE id = ?`, after, now, contract.id),
     ...(await rescheduleStmts(c.env.DB, contract.id, after)),
+    ...(isCard(contract) && after > 0 ? cardSaleStmts(c.env.DB, contract, s.userId, s.store, now) : []),
     auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'adjust', before: { total_cents: contract.total_cents }, after: { total_cents: after, delta_cents: delta, reason } }),
   ])
   await recalculate(c.env.DB, contract.id)

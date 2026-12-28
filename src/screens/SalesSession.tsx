@@ -98,17 +98,6 @@ const STAGE_TITLE: Record<Stage, string> = {
   // aquí porque `Stage` los exige, no porque alguien los vaya a leer.
   signed: 'Sesión de venta', payment: 'Sesión de venta', closed: 'Sesión cerrada',
 }
-const STAGE_HINT: Record<Stage, string> = {
-  browsing: '', fitting: '',
-  selected: 'Los cuatro datos son obligatorios. La fecha del evento sale en el contrato.',
-  bride_data: '',
-  sheet_printed: 'Las medidas no se capturan al sistema: la foto de la hoja firmada es la evidencia de la tienda.',
-  sheet_signed: 'Revisa lo que se lleva y arma su plan: cada pago en pesos o en porcentaje, con su fecha.',
-  terms: 'El contrato se activa con la foto del contrato firmado.',
-  contract_printed: 'El contrato se activa con la foto del contrato firmado.',
-  signed: '', payment: '', closed: '',
-}
-
 export function SalesSession() {
   const navigate = useNavigate()
   const { signOutToEntry } = useSession()
@@ -228,7 +217,6 @@ export function SalesSession() {
         {state.contract && (
           <p className="pill pill--brass" style={{ marginBottom: 'var(--space-9)' }}>Folio {state.contract.folio}</p>
         )}
-        {STAGE_HINT[stage] && <p className="lede">{STAGE_HINT[stage]}</p>}
 
         {stage === 'selected' && <BrideForm sessionId={sessionId} onDone={refresh} />}
         {stage === 'bride_data' && <SheetPrint sessionId={sessionId} state={state} onDone={refresh} />}
@@ -425,7 +413,7 @@ function Kiosk({ sessionId, onChange, onClosed }: {
       {filter !== 'accesorios' && (
         visible.length > 0
           ? renderTable(visible, false)
-          : <div className="wrap"><p className="lede">Nada con ese filtro. Toca «Todos» para ver todo otra vez.</p></div>
+          : <div className="wrap"><p className="lede">Nada con ese filtro.</p></div>
       )}
 
       {accessories.length > 0 && (
@@ -577,7 +565,7 @@ function CartReview({ cart, showPrices, hasAccessories, onClose, onAddAccessorie
       )}
       {problem
         ? <p className="state late" role="status">{problem}</p>
-        : cartAccessories.length === 0 && <p className="muted">Sin accesorios todavía: puedes volver y agregarlos con (+).</p>}
+        : cartAccessories.length === 0 && <p className="muted">Sin accesorios todavía.</p>}
     </Dialog>
   )
 }
@@ -623,7 +611,7 @@ function SheetPrint({ sessionId, state, onDone }: { sessionId: number; state: Se
 
       {asking && (
         <Dialog
-          title="Imprimir la hoja de medidas"
+          title="Imprimir la hoja de medidas (2 copias)"
           onCancel={() => setAsking(false)}
           narrow
           actions={
@@ -655,9 +643,6 @@ function SheetPrint({ sessionId, state, onDone }: { sessionId: number; state: Se
             </div>
           }
         >
-          <p className="lede">
-            Se van a imprimir <b>2 copias</b> con el folio {folio}. Todos los campos de medida salen en blanco.
-          </p>
           <div className="panel-actions">
             <DeferMeasurements sessionId={sessionId} onDone={onDone} />
           </div>
@@ -692,7 +677,7 @@ function SheetSigned({ sessionId, state, onDone }: { sessionId: number; state: S
   return (
     <div className="panel">
       <div className="field">
-        <label>Hoja de medidas firmada</label>
+        <label>Hoja de medidas firmada (la foto puede subirse después)</label>
         <PhotoCapture kind="measurement_sheet" contractId={state.contract?.id} label="Tomar foto de la hoja" onUploaded={onDone} />
       </div>
       <div className="row">
@@ -702,7 +687,6 @@ function SheetSigned({ sessionId, state, onDone }: { sessionId: number; state: S
         <button type="button" className="btn-quiet" onClick={() => setPrinting(true)}>Volver a imprimir</button>
         {!has && <DeferMeasurements sessionId={sessionId} onDone={onDone} />}
       </div>
-      {!has && <p className="hint">Toma la foto, o deja las medidas para después y súbela luego desde la ficha de la clienta.</p>}
     </div>
   )
 }
@@ -798,8 +782,7 @@ function ContractPrint({ sessionId, state, onDone }: { sessionId: number; state:
   return (
     <div className="panel">
       <div className="field">
-        <label>Contrato firmado</label>
-        <p className="muted">Imprime el contrato primero para poder tomarle la foto.</p>
+        <label>Contrato firmado (primero imprímelo)</label>
       </div>
       <button type="button" className="btn-main" disabled>Activar el contrato</button>
 
@@ -812,7 +795,7 @@ function ContractPrint({ sessionId, state, onDone }: { sessionId: number; state:
 
       {asking && (
         <Dialog
-          title="Imprimir el contrato"
+          title="Imprimir el contrato (en las mismas 2 hojas, cara impresa hacia abajo)"
           onCancel={() => setAsking(false)}
           narrow
           actions={
@@ -840,9 +823,6 @@ function ContractPrint({ sessionId, state, onDone }: { sessionId: number; state:
             </div>
           }
         >
-          <p className="lede">
-            Vuelve a poner las 2 hojas en la bandeja, cara impresa hacia abajo, con el folio {folio}.
-          </p>
           <div className="panel-actions">
             <button type="button" className="btn-link" onClick={() => setEditing(true)}>Cambiar el plan</button>
           </div>
@@ -865,7 +845,7 @@ function SignContract({ sessionId, state, onDone }: { sessionId: number; state: 
   return (
     <div className="panel">
       <div className="field">
-        <label>Contrato firmado</label>
+        <label>Contrato firmado (la foto es obligatoria)</label>
         <PhotoCapture kind="contract" contractId={state.contract?.id} label="Tomar foto del contrato" onUploaded={onDone} />
       </div>
       {/* Antes se podía tocar sin foto: el servidor lo rechazaba, pero el
@@ -890,7 +870,6 @@ function SignContract({ sessionId, state, onDone }: { sessionId: number; state: 
         <button type="button" className="btn-quiet" onClick={() => setView('print')}>Volver a imprimir</button>
         <button type="button" className="btn-quiet" onClick={() => setView('plan')}>Cambiar el plan</button>
       </div>
-      {!has && <p className="hint">Falta la foto del contrato firmado.</p>}
     </div>
   )
 }

@@ -38,11 +38,12 @@ export function ActionButton({
 
   return (
     <>
+      {/* El error va arriba del botón: es donde se está mirando al tocarlo. */}
+      {error && <p className="err err--action" role="alert">{error}</p>}
       <button type="button" className={className} onClick={click} disabled={disabled || state === 'busy'}>
         {state === 'busy' && <span className="spinner" aria-hidden="true" />}
         {state === 'busy' ? 'Guardando…' : state === 'done' ? done : children}
       </button>
-      {error && <p className="err" role="alert">{error}</p>}
     </>
   )
 }
