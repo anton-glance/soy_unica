@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, del, get, patch, post, put } from '../lib/api'
 import { dateMX, money, parseMoney } from '../lib/format'
+import { todayLocal } from '../lib/period'
+import { NO_DATES, activeRanges, inRanges, localDate, toggle, type DateFilter } from '../lib/clientFilter'
+import { ColumnFilter, DateColumnFilter, FilterOption } from '../components/ColumnFilter'
+import { SortHeader } from '../components/SortHeader'
 import { useSession } from '../lib/session'
 import { RowDelete } from '../components/RowDelete'
 import { useNavigate } from '../lib/router'
@@ -32,19 +36,11 @@ const KIND_LABEL: Record<ItemKind, string> = {
   dress: 'Vestido', mantilla: 'Mantilla', tiara: 'Tiara', cinto: 'Cinto', otros: 'Otro',
 }
 
-/**
- * La fecha de «Mod.»: un instante (con hora, UTC) se pasa al día de la tableta
- * —si no, un cambio hecho de noche amanece en el día siguiente—; una fecha sola
- * (la de ingreso, cuando no hay registro de cambios) se muestra tal cual.
- */
-function modifiedMX(value: string | null | undefined): string {
-  if (!value) return ''
-  if (value.length <= 10) return dateMX(value)
-  const at = new Date(value)
-  if (Number.isNaN(at.getTime())) return dateMX(value)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(at.getDate())}/${pad(at.getMonth() + 1)}/${at.getFullYear()}`
-}
+/** El día de «Mod.» en el reloj de la tableta; sin registro de cambios, el de ingreso. */
+const modifiedDay = (item: Item): string => localDate(item.modified_at ?? item.intake_date ?? '')
+
+/** Lo que dice la columna Estado: en cero o menos es «No disponible», sea cual sea lo demás. */
+const stateOf = (item: Item): string => (item.available ? item.status : 'unavailable')
 
 function missingOf(item: Item): Set<string> {
   return new Set((item.review_fields ?? '').split(',').filter(Boolean))
@@ -55,8 +51,11 @@ const HAS_COLUMN = new Set(['price', 'brand', 'quantity', 'photo'])
 
 /** Etiqueta y color de cada estado, como en el prototipo. */
 const ST: Record<string, [string, string]> = {
-  available: ['Disponible', 'ok'], watching: ['Viendo ahora', 'warn'], retired: ['Retirado', 'mute'],
+  available: ['Disponible', 'ok'], unavailable: ['No disponible', 'mute'],
+  watching: ['Viendo ahora', 'warn'], retired: ['Retirado', 'mute'],
 }
+
+const KINDS = Object.keys(KIND_LABEL) as ItemKind[]
 
 const COLS = [
   ['photo', 'Fotos'], ['code', 'Código'], ['name', 'Modelo'], ['kind', 'Tipo'], ['brand', 'Marca'],
@@ -68,17 +67,14 @@ export function Inventory() {
   const navigate = useNavigate()
   const isOwner = me?.role === 'owner'
   const [q, setQ] = useState('')
-  const [status, setStatus] = useState('')
-  const [kind, setKind] = useState('')
+  // Los embudos y los controles de arriba mueven lo mismo: nunca se contradicen.
+  const [states, setStates] = useState<string[]>([])
+  const [kinds, setKinds] = useState<ItemKind[]>([])
+  const [dates, setDates] = useState<DateFilter>(NO_DATES)
   const [sort, setSort] = useState<string>('code')
   const [dir, setDir] = useState<'asc' | 'desc'>('asc')
   const [review, setReview] = useState(false)
-  const [unavailable, setUnavailable] = useState(false)
   const [items, setItems] = useState<Item[]>([])
-  const [counts, setCounts] = useState<{ status: string; n: number }[]>([])
-  const [reviewCount, setReviewCount] = useState(0)
-  const [unavailableCount, setUnavailableCount] = useState(0)
-  const [total, setTotal] = useState(0)
   const [stale, setStale] = useState(false)
   const [open, setOpen] = useState<Item | null>(null)
   const [adding, setAdding] = useState(false)
@@ -97,32 +93,49 @@ export function Inventory() {
 
   const load = useCallback(async () => {
     const ticket = ++latest.current
-    const params = new URLSearchParams({ q: query, status, kind, sort, dir })
-    if (review) params.set('review', '1')
-    if (unavailable) params.set('unavailable', '1')
+    const params = new URLSearchParams({ q: query, sort, dir })
     try {
-      const { data, stale: fromCache } = await get<{
-        items: Item[]; counts: { status: string; n: number }[]; review_count: number; unavailable_count: number; total: number
-      }>(`/items?${params}`)
+      const { data, stale: fromCache } = await get<{ items: Item[] }>(`/items?${params}`)
       if (ticket !== latest.current) return
       setItems(data.items)
-      setCounts(data.counts)
-      setReviewCount(data.review_count ?? 0)
-      setUnavailableCount(data.unavailable_count ?? 0)
-      setTotal(data.total ?? 0)
       setStale(fromCache)
       setError(null)
     } catch (err) {
       if (ticket !== latest.current) return
       setError(err instanceof Error ? err.message : 'No se pudo cargar el inventario.')
     }
-  }, [query, status, kind, sort, dir, review, unavailable])
+  }, [query, sort, dir])
 
   useEffect(() => { void load() }, [load])
 
   function say(message: string) {
     setToast(message)
     window.setTimeout(() => setToast(null), 4000)
+  }
+
+  const ranges = activeRanges(dates, todayLocal())
+  // Los conteos de los botones respetan tipo y fecha, pero no el estado: dicen
+  // cuántos habría al tocar cada uno.
+  const base = items.filter((i) => (kinds.length === 0 || kinds.includes(i.kind)) && inRanges(modifiedDay(i), ranges))
+  const shown = base.filter((i) => (states.length === 0 || states.includes(stateOf(i))) && (!review || i.needs_review === 1))
+  const countOf = (state: string) => base.filter((i) => stateOf(i) === state).length
+  const reviewCount = base.filter((i) => i.needs_review === 1).length
+  const filtered = states.length > 0 || kinds.length > 0 || ranges.length > 0 || review
+  const clear = () => { setStates([]); setKinds([]); setDates(NO_DATES); setReview(false) }
+  const only = (state: string) => states.length === 1 && states[0] === state
+
+  const filters: Partial<Record<string, ReactNode>> = {
+    kind: (
+      <ColumnFilter label="Tipo" active={kinds.length > 0} onClear={() => setKinds([])}>
+        {KINDS.map((k) => <FilterOption key={k} label={KIND_LABEL[k]} checked={kinds.includes(k)} onToggle={() => setKinds(toggle(kinds, k))} />)}
+      </ColumnFilter>
+    ),
+    status: (
+      <ColumnFilter label="Estado" active={states.length > 0} onClear={() => setStates([])}>
+        {Object.entries(ST).map(([key, [label]]) => <FilterOption key={key} label={label} checked={states.includes(key)} onToggle={() => setStates(toggle(states, key))} />)}
+      </ColumnFilter>
+    ),
+    modified: <DateColumnFilter label="Mod." value={dates} onChange={setDates} />,
   }
 
   return (
@@ -146,8 +159,9 @@ export function Inventory() {
           </div>
           <div className="field" style={{ minWidth: 180 }}>
             <label htmlFor="ikind">Tipo</label>
-            <select id="ikind" value={kind} onChange={(e) => setKind(e.target.value)}>
+            <select id="ikind" value={kinds.length > 1 ? 'varios' : kinds[0] ?? ''} onChange={(e) => setKinds(e.target.value ? [e.target.value as ItemKind] : [])}>
               <option value="">Todos los tipos</option>
+              {kinds.length > 1 && <option value="varios" disabled>Varios tipos</option>}
               <option value="dress">Vestidos</option>
               <option value="mantilla">Mantillas</option>
               <option value="tiara">Tiaras</option>
@@ -159,20 +173,17 @@ export function Inventory() {
         </div>
 
         <div className="row" style={{ marginBottom: 'var(--space-9)' }}>
-          {reviewCount > 0 && (
+          {(reviewCount > 0 || review) && (
             <button type="button" className="chip chip--sm chip--danger" aria-pressed={review} onClick={() => setReview(!review)}>
               {`Por verificar (${reviewCount})`}
             </button>
           )}
-          <button type="button" className="chip chip--sm" aria-pressed={status === '' && !review && !unavailable} onClick={() => { setStatus(''); setReview(false); setUnavailable(false) }}>
-            {`Todos (${total})`}
+          <button type="button" className="chip chip--sm" aria-pressed={states.length === 0 && !review} onClick={() => { setStates([]); setReview(false) }}>
+            {`Todos (${base.length})`}
           </button>
-          <button type="button" className="chip chip--sm" aria-pressed={unavailable} onClick={() => { setUnavailable(!unavailable); setStatus('') }}>
-            {`No disponible (${unavailableCount})`}
-          </button>
-          {counts.map((c) => (
-            <button key={c.status} type="button" className="chip chip--sm" aria-pressed={status === c.status} onClick={() => { setStatus(c.status); setUnavailable(false) }}>
-              {`${ST[c.status]?.[0] ?? c.status} (${c.n})`}
+          {['unavailable', 'available', 'watching', 'retired'].filter((st) => countOf(st) > 0 || only(st)).map((st) => (
+            <button key={st} type="button" className="chip chip--sm" aria-pressed={only(st)} onClick={() => setStates(only(st) ? [] : [st])}>
+              {`${ST[st]?.[0]} (${countOf(st)})`}
             </button>
           ))}
         </div>
@@ -184,31 +195,23 @@ export function Inventory() {
           </p>
         )}
 
-        <p className="muted" style={{ fontSize: 'var(--text-label)', margin: '0 0 var(--space-5)' }}>
-          {`${items.length} de ${total} artículos`}
+        <p className="muted filter-note">
+          {`${shown.length} de ${items.length} artículos`}
+          {filtered && <button type="button" className="btn-link btn-link--small" onClick={clear}>Quitar filtros</button>}
         </p>
 
         <div>
-          <table className="tbl">
+          <table className="tbl tbl--items">
             <thead>
               <tr>
-                {COLS.map(([key, label]) => (
-                  <th
-                    key={key}
-                    onClick={() => {
-                      if (sort === key) setDir(dir === 'asc' ? 'desc' : 'asc')
-                      else { setSort(key); setDir('asc') }
-                    }}
-                  >
-                    {label}{sort === key && <span className="ar"> {dir === 'asc' ? '↑' : '↓'}</span>}
-                  </th>
+                {(isOwner ? [...COLS, ['cost', 'Costo'] as const] : COLS).map(([key, label]) => (
+                  <SortHeader key={key} label={label} filter={filters[key]} dir={sort === key ? dir : null} onSort={(next) => { setSort(key); setDir(next) }} />
                 ))}
-                {isOwner && <th>Costo</th>}
                 {isOwner && <th aria-label="Eliminar" />}
               </tr>
             </thead>
             <tbody>
-              {items.map((item) => {
+              {shown.map((item) => {
                 const missing = missingOf(item)
                 return (
                 <tr key={item.id} className={(item.quantity ?? 0) < 0 ? 'is-negative' : undefined} onClick={() => setOpen(item)}>
@@ -235,13 +238,11 @@ export function Inventory() {
                   <td>{missing.has('brand') ? <span className="falta">falta</span> : (item.brand ?? '')}</td>
                   <td>{item.size ?? ''}</td>
                   <td className="mono">{missing.has('price') ? <span className="falta">falta</span> : money(item.price_cents)}</td>
-                  <td className="mono">{missing.has('quantity') ? <span className="falta">falta</span> : (item.quantity ?? '')}</td>
+                  <td className="mono">{missing.has('quantity') && item.quantity === null ? <span className="falta">falta</span> : (item.quantity ?? '')}</td>
                   <td>
-                    {!item.available
-                      ? <span className="bdg mute">No disponible</span>
-                      : <span className={`bdg ${ST[item.status]?.[1] ?? 'mute'}`}>{ST[item.status]?.[0] ?? item.status}</span>}
+                    <span className={`bdg ${ST[stateOf(item)]?.[1] ?? 'mute'}`}>{ST[stateOf(item)]?.[0] ?? item.status}</span>
                   </td>
-                  <td className="mono">{modifiedMX(item.modified_at ?? item.intake_date)}</td>
+                  <td className="mono">{modifiedDay(item) ? dateMX(modifiedDay(item)) : ''}</td>
                   {isOwner && (
                     <td className="mono">{item.cost_cents ? money(item.cost_cents) : ''}</td>
                   )}
@@ -249,7 +250,7 @@ export function Inventory() {
                 </tr>
                 )
               })}
-              {items.length === 0 && (
+              {shown.length === 0 && (
                 <tr>
                   <td colSpan={isOwner ? 12 : 10} style={{ padding: 40, textAlign: 'center', color: 'var(--ink-faint)' }}>
                     Nada coincide con esa búsqueda. Borra el filtro o agrega el artículo.

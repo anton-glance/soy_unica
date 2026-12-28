@@ -5,10 +5,11 @@ import { all, digitsOnly, one, run, stmt } from '../lib/db'
 import { auditStmt } from '../lib/audit'
 import { badRequest, conflict, notFound } from '../lib/errors'
 import { issueFolio } from '../lib/folio'
-import { nowIso, isDate, todayISO } from '../lib/dates'
+import { nowIso, todayISO } from '../lib/dates'
 import { activateStmts, assertSignable } from '../lib/signing'
 import { parsePlan, type PlanInput } from '../lib/schedule'
 import { replacePlanStmts } from '../lib/contractMoney'
+import { readCustomer } from '../lib/customer'
 import { readDiscount } from './contracts'
 import { loadItem } from './items'
 import { reapAbandoned } from '../lib/reaper'
@@ -308,16 +309,7 @@ app.post('/:id{[0-9]+}/bride', async (c) => {
   const contract = await contractOf(c.env.DB, row)
   const body = await readJson<{ name?: string; apellido?: string; phone?: string; wedding_date?: string | null; color?: string }>(c)
 
-  const name = String(body.name ?? '').trim()
-  const apellido = String(body.apellido ?? '').trim()
-  const phone = String(body.phone ?? '').trim()
-  if (!name) throw badRequest('Falta el nombre de la novia.')
-  if (!apellido) throw badRequest('Falta el apellido.')
-  if (digitsOnly(phone).length < 10) throw badRequest('El teléfono debe traer 10 dígitos.')
-  const wedding = body.wedding_date ? String(body.wedding_date) : null
-  if (wedding && !isDate(wedding)) throw badRequest('La fecha del evento no es válida.')
-  // Una boda no ocurre en el pasado: casi siempre es un año mal tecleado.
-  if (wedding && wedding < todayISO()) throw badRequest('La fecha del evento no puede ser anterior a hoy.')
+  const { name, apellido, phone, wedding_date: wedding } = readCustomer(body)
 
   let customerId = row.customer_id
   if (customerId) {

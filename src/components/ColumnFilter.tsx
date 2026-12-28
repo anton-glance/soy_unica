@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { PERIODS, todayLocal } from '../lib/period'
+import { NO_DATES, customProblem, toggle, type DateFilter } from '../lib/clientFilter'
+import { Field } from './Field'
 
 const WIDTH = 300
 
@@ -34,7 +37,7 @@ export function ColumnFilter({ label, active, onClear, children }: {
     }
   }, [open])
 
-  function toggle() {
+  function press() {
     if (open) { setAt(null); return }
     const r = (button.current as HTMLButtonElement).getBoundingClientRect()
     const left = Math.max(12, Math.min(r.left - 12, document.documentElement.clientWidth - WIDTH - 12))
@@ -46,7 +49,7 @@ export function ColumnFilter({ label, active, onClear, children }: {
     <span className="col-filter" onClick={(e) => e.stopPropagation()}>
       <button
         ref={button} type="button" className={`col-filter__btn${active ? ' is-active' : ''}`}
-        aria-label={`Filtrar ${label}${active ? ' (filtro puesto)' : ''}`} aria-expanded={open} onClick={toggle}
+        aria-label={`Filtrar ${label}${active ? ' (filtro puesto)' : ''}`} aria-expanded={open} onClick={press}
       >
         <svg viewBox="0 0 24 24" fill={active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" aria-hidden="true">
           <path d="M4 5h16l-6.2 7.6V19l-3.6-2v-4.4L4 5Z" />
@@ -73,5 +76,26 @@ export function FilterOption({ label, checked, onToggle }: { label: string; chec
       <input type="checkbox" checked={checked} onChange={onToggle} />
       <span>{label}</span>
     </label>
+  )
+}
+
+/** El embudo de una columna de fecha: periodos y un rango a la medida, nunca futuro. */
+export function DateColumnFilter({ label, value, onChange }: { label: string; value: DateFilter; onChange: (value: DateFilter) => void }) {
+  const today = todayLocal()
+  const custom = value.keys.includes('custom')
+  const problem = custom ? customProblem(value.from, value.to, today) : null
+  return (
+    <ColumnFilter label={label} active={value.keys.length > 0} onClear={() => onChange(NO_DATES)}>
+      {PERIODS.map((p) => (
+        <FilterOption key={p.key} label={p.label} checked={value.keys.includes(p.key)} onToggle={() => onChange({ ...value, keys: toggle(value.keys, p.key) })} />
+      ))}
+      {custom && (
+        <div className="col-filter__dates">
+          <Field label="Desde">{(id) => <input id={id} type="date" max={value.to && value.to < today ? value.to : today} value={value.from} onChange={(e) => onChange({ ...value, from: e.target.value })} />}</Field>
+          <Field label="Hasta">{(id) => <input id={id} type="date" min={value.from || undefined} max={today} value={value.to} onChange={(e) => onChange({ ...value, to: e.target.value })} />}</Field>
+          {problem && <p className={value.from && value.to ? 'err' : 'muted'} role="status">{problem}</p>}
+        </div>
+      )}
+    </ColumnFilter>
   )
 }
