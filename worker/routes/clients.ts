@@ -2,10 +2,11 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../lib/env'
 import { all, digitsOnly, one, run, stmt } from '../lib/db'
 import { badRequest, conflict, notFound } from '../lib/errors'
-import { isDate, nowIso } from '../lib/dates'
+import { isDate, nowIso, todayISO } from '../lib/dates'
 import { readJson } from '../lib/http'
 import { requireOwner } from '../lib/auth'
 import { auditStmt } from '../lib/audit'
+import { issueFolio } from '../lib/folio'
 import { csvResponse, toCsv } from '../lib/csv'
 import { contractDetail, type ContractFull } from './contracts'
 
@@ -35,6 +36,8 @@ interface ClientRow {
   closed_at: string | null
   folio: string | null
   contract_status: string | null
+  /** Nula en un borrador = se está armando en la ficha, sin sesión de venta. */
+  contract_session_id: number | null
   total_cents: number | null
   paid_cents: number
 }
@@ -42,7 +45,7 @@ interface ClientRow {
 const LIST = `SELECT cu.id AS customer_id, cu.name, cu.apellido, cu.phone, cu.created_at AS registrada, cu.wedding_date,
             cu.status_id, st.name AS status_name,
             k.id AS session_id, k.stage AS session_stage, k.closed_at_stage, k.outcome, k.closed_at,
-            c.folio, c.status AS contract_status, c.total_cents,
+            c.folio, c.status AS contract_status, c.session_id AS contract_session_id, c.total_cents,
             IFNULL((SELECT SUM(p.amount_cents) FROM payments p WHERE p.contract_id = c.id AND p.voided_at IS NULL), 0) AS paid_cents
        FROM customers cu
        LEFT JOIN client_statuses st ON st.id = cu.status_id
@@ -59,20 +62,42 @@ app.get('/', async (c) => {
   const like = `%${q}%`
   const digits = digitsOnly(q)
 
-  // El estado se filtra aquí y no en la pantalla: la lista viene cortada a las
-  // 300 más recientes y una clienta de hace un año también tiene que salir.
-  const status = Number(c.req.query('status')) || null
-  const where = [
-    ...(filtering ? [`AND (cu.name LIKE ? OR cu.apellido LIKE ? OR c.folio LIKE ? OR (? <> '' AND cu.phone_digits LIKE ?))`] : []),
-    ...(status ? ['AND cu.status_id = ?'] : []),
-  ].join(' ')
-  const args: (string | number)[] = [
-    ...(filtering ? [like, like, like, digits, `%${digits}%`] : []),
-    ...(status ? [status] : []),
-  ]
+  // Con un filtro de columna puesto la pantalla pide `all=1`: la lista normal
+  // viene cortada y una clienta de hace un año también tiene que salir.
+  const limit = c.req.query('all') === '1' ? 10_000 : filtering ? 60 : 300
+  const where = filtering ? `AND (cu.name LIKE ? OR cu.apellido LIKE ? OR c.folio LIKE ? OR (? <> '' AND cu.phone_digits LIKE ?))` : ''
+  const args = filtering ? [like, like, like, digits, `%${digits}%`] : []
   const rows = await all<ClientRow>(
-    c.env.DB, `${LIST} ${where} ORDER BY cu.created_at DESC LIMIT ${filtering ? 60 : 300}`, s.store, ...args)
+    c.env.DB, `${LIST} ${where} ORDER BY cu.created_at DESC LIMIT ${limit}`, s.store, ...args)
   return c.json({ results: rows.map(withBalance), statuses: await statusesOf(c.env.DB, s.store) })
+})
+
+/**
+ * Una clienta nueva sin pasar por la sesión de venta: queda registrada con su
+ * contrato en borrador, vacío, listo para llenarse en su ficha.
+ */
+app.post('/', async (c) => {
+  const s = c.get('session')
+  const body = await readJson<{ name?: string; apellido?: string; phone?: string; wedding_date?: string | null }>(c)
+  const name = String(body.name ?? '').trim()
+  const apellido = String(body.apellido ?? '').trim()
+  const phone = String(body.phone ?? '').trim()
+  const wedding = body.wedding_date || null
+  if (!name) throw badRequest('Falta el nombre.')
+  if (digitsOnly(phone).length < 10) throw badRequest('El teléfono debe traer 10 dígitos.')
+  if (wedding && !isDate(wedding)) throw badRequest('La fecha de boda no es válida.')
+  if (wedding && wedding < todayISO()) throw badRequest('La fecha de boda no puede ser anterior a hoy.')
+
+  const folio = await issueFolio(c.env.DB, s.store)
+  // Las dos escrituras van juntas: nunca queda una clienta sin su contrato.
+  const [created] = await c.env.DB.batch<{ id: number }>([
+    stmt(c.env.DB, `INSERT INTO customers (store_id, name, apellido, phone, phone_digits, wedding_date) VALUES (?,?,?,?,?,?) RETURNING id`,
+      s.store, name, apellido, phone, digitsOnly(phone), wedding),
+    stmt(c.env.DB, `INSERT INTO contracts (store_id, folio, seller_id, customer_id, status) VALUES (?,?,?, last_insert_rowid(), 'draft')`,
+      s.store, folio, s.userId),
+    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: folio, action: 'draft', after: { folio, client: name } }),
+  ])
+  return c.json({ customer_id: created?.results[0]?.id, folio }, 201)
 })
 
 /** El mismo renglón que arriba, todo, sin el límite de 300 ni el buscador. */

@@ -154,7 +154,7 @@ app.get('/', async (c) => {
       ORDER BY (${orderBy} IS NULL OR ${orderBy} = '') ASC,
                ${orderBy} ${dir},
                code ASC
-      LIMIT 500`,
+      LIMIT 5000`,
     ...args,
   )
   const review_count = await one<{ n: number }>(
@@ -209,9 +209,8 @@ app.get('/kiosk', async (c) => {
   // La principal primero: es la que se ve en la tarjeta y con la que abre el
   // detalle. `is_primary DESC` antes que `sort` porque `sort` no garantiza
   // que la principal quede al frente (se ordena por cómo se arrastraron,
-  // no por cuál se marcó). Un accesorio sin existencias se sigue mostrando
-  // —la novia tiene que poder verlo marcado «No disponible», no que
-  // desaparezca— así que esto ya no filtra por cantidad, sólo por `status`.
+  // no por cuál se marcó). Sale todo el inventario, sin filtrar por cantidad,
+  // estado ni datos faltantes: cualquier cosa que esté ahí se puede vender.
   const rows = await all<ItemRow & { photo_ids: string | null }>(
     c.env.DB,
     `SELECT i.*,
@@ -219,7 +218,7 @@ app.get('/kiosk', async (c) => {
                SELECT file_id FROM item_photos WHERE item_id = i.id ORDER BY is_primary DESC, sort
              )) AS photo_ids
        FROM items i
-      WHERE i.store_id = ? AND i.deleted_at IS NULL AND i.status IN ('available','watching')
+      WHERE i.store_id = ? AND i.deleted_at IS NULL
       ORDER BY i.kind, i.code`,
     s.store,
   )

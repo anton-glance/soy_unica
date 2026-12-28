@@ -4,8 +4,9 @@ import type { AppEnv } from '../lib/env'
 import { all, one, run, stmt } from '../lib/db'
 import { auditStmt } from '../lib/audit'
 import { badRequest, conflict, notFound } from '../lib/errors'
-import { addLine, assertCoversPaid, editLine, removeLine, type LineBody, type LineRow } from '../lib/lines'
+import { addLine, assertCoversPaid, editLine, isCardDraft, removeLine, type LineBody, type LineRow } from '../lib/lines'
 import { parsePlan, type PlanInput } from '../lib/schedule'
+import { activateStmts, assertSignable, recordCardSaleStmts } from '../lib/signing'
 import { deleteIfUnlinked } from '../lib/files'
 import { requireOwner } from '../lib/auth'
 import { buildLedger, suggestedLateFee, type InstallmentRow, type PaymentRow } from '../lib/payments'
@@ -166,7 +167,7 @@ app.post('/:folio/lines/:lineId{[0-9]+}/remove', async (c) => {
 app.post('/:folio/plan', async (c) => {
   const s = c.get('session')
   const contract = await loadContract(c.env.DB, s.store, c.req.param('folio'))
-  if (!['active', 'paid', 'delivered'].includes(contract.status)) {
+  if (!['active', 'paid', 'delivered'].includes(contract.status) && !isCardDraft(contract)) {
     throw conflict('Este contrato todavía no se firma: su plan se arma en la sesión de venta.')
   }
   const body = await readJson<PlanInput>(c)
@@ -185,6 +186,27 @@ app.post('/:folio/plan', async (c) => {
       before: { schedule: before, discount_cents: contract.discount_cents, total_cents: contract.total_cents },
       after: { schedule, discount_cents: discount, total_cents: total,
         summary: `${scheduleAsSentence(schedule)}${discount !== contract.discount_cents ? ` · descuento ${centsToMXN(discount)}` : ''}` } }),
+  ])
+  await recalculate(c.env.DB, contract.id)
+  return c.json(await freshDetail(c.env.DB, s.store, contract.folio))
+})
+
+/**
+ * Firmar desde la ficha: lo mismo que en la sesión de venta. Aquí es donde se
+ * vuelve venta y se descuenta del inventario.
+ */
+app.post('/:folio/sign', async (c) => {
+  const s = c.get('session')
+  const contract = await loadContract(c.env.DB, s.store, c.req.param('folio'))
+  if (contract.status !== 'draft') throw conflict('Ese contrato ya no es un borrador.')
+  if (!isCardDraft(contract)) throw conflict('Este contrato se firma en su sesión de venta.')
+  const lines = await one<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n FROM contract_items WHERE contract_id = ?`, contract.id)
+  if (!lines?.n) throw conflict('Agrega primero lo que se lleva.')
+  await assertSignable(c.env.DB, contract)
+  const now = nowIso()
+  await c.env.DB.batch([
+    ...recordCardSaleStmts(c.env.DB, s, contract, now),
+    ...(await activateStmts(c.env.DB, s, contract, now)),
   ])
   await recalculate(c.env.DB, contract.id)
   return c.json(await freshDetail(c.env.DB, s.store, contract.folio))
