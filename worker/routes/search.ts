@@ -41,7 +41,8 @@ app.get('/', async (c) => {
             i.code, i.name AS item_name
      FROM contracts c
      LEFT JOIN customers cu ON cu.id = c.customer_id
-     LEFT JOIN items i ON i.contract_id = c.id
+     LEFT JOIN contract_items ci ON ci.contract_id = c.id AND ci.line_kind = 'dress'
+     LEFT JOIN items i ON i.id = ci.item_id
      WHERE c.store_id = ? ${where}
      ORDER BY c.created_at DESC
      LIMIT ${filtering ? 40 : 200}`,

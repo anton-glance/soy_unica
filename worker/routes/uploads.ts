@@ -40,6 +40,9 @@ app.post('/', async (c) => {
     contractId = found.id
   }
 
+  // Un documento con nombre propio («Póliza», «INE»…) no es la hoja de ajustes.
+  const label = String(form.get('label') ?? '').trim().slice(0, 80) || null
+
   const extension = file.type === 'image/webp' ? 'webp' : 'jpg'
   const key = objectKey(s.store, kind, new Date(), extension)
   await put(c.env.R2, key, bytes, file.type)
@@ -49,9 +52,9 @@ app.post('/', async (c) => {
   const height = Number(form.get('height') ?? 0) || null
   await run(
     c.env.DB,
-    `INSERT INTO files (id, store_id, r2_key, kind, bytes, mime, width, height, uploaded_by, contract_id)
-     VALUES (?,?,?,?,?,?,?,?,?,?)`,
-    id, s.store, key, kind, bytes.byteLength, file.type, width, height, s.userId, contractId,
+    `INSERT INTO files (id, store_id, r2_key, kind, bytes, mime, width, height, uploaded_by, contract_id, label)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    id, s.store, key, kind, bytes.byteLength, file.type, width, height, s.userId, contractId, label,
   )
   await auditStmt(c.env.DB, { session: s, entity: 'file', entityId: id, action: 'upload', after: { kind, bytes: bytes.byteLength } }).run()
 

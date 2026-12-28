@@ -10,6 +10,7 @@ import { all, stmt } from './db'
 export const UNLINKED = `
   NOT EXISTS (SELECT 1 FROM item_photos ip WHERE ip.file_id = f.id)
   AND f.contract_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM contract_item_files cf WHERE cf.file_id = f.id)
   AND NOT EXISTS (SELECT 1 FROM payment_files pf WHERE pf.file_id = f.id)
   AND NOT EXISTS (SELECT 1 FROM expenses e WHERE e.file_id = f.id)`
 

@@ -5,9 +5,11 @@ import { all, digitsOnly, one, run, stmt } from '../lib/db'
 import { auditStmt } from '../lib/audit'
 import { badRequest, conflict, notFound } from '../lib/errors'
 import { issueFolio } from '../lib/folio'
-import { nowIso, isDate, todayISO, formatDateMX } from '../lib/dates'
-import { evaluatePlans, parseSplits, type Plan } from '../lib/plans'
-import { pctOf } from '../lib/money'
+import { nowIso, isDate, todayISO } from '../lib/dates'
+import { sellOneStmt } from '../lib/lines'
+import { parsePlan, type PlanInput } from '../lib/schedule'
+import { replacePlanStmts } from '../lib/contractMoney'
+import { readDiscount } from './contracts'
 import { loadItem } from './items'
 import { reapAbandoned } from '../lib/reaper'
 
@@ -17,11 +19,6 @@ export type Stage =
   | 'browsing' | 'fitting' | 'selected' | 'bride_data' | 'sheet_printed'
   | 'sheet_signed' | 'terms' | 'contract_printed' | 'signed' | 'payment' | 'closed'
 
-/** Cómo se llama cada dato que falta, en el aviso de «incompleto». */
-const FALTA: Record<string, string> = {
-  price: 'precio', code: 'código', name: 'modelo', brand: 'marca', quantity: 'cantidad', photo: 'foto',
-}
-
 /** Ver y probar se alternan libremente; de ahí en adelante el orden es fijo. */
 const ALLOWED_FROM: Record<Stage, Stage[]> = {
   browsing: ['browsing', 'fitting'],
@@ -29,9 +26,10 @@ const ALLOWED_FROM: Record<Stage, Stage[]> = {
   selected: ['browsing', 'fitting'],
   bride_data: ['selected', 'bride_data'],
   sheet_printed: ['bride_data', 'sheet_printed'],
-  sheet_signed: ['sheet_printed'],
+  // Desde 'bride_data' sólo si las medidas se dejan para después.
+  sheet_signed: ['bride_data', 'sheet_printed'],
   // Desde 'contract_printed' se puede volver a 'terms': es lo que hace
-  // «Volver a imprimir» cuando el calendario impreso ya no es el de hoy.
+  // «Cambiar el plan», y entonces el contrato se vuelve a imprimir.
   terms: ['sheet_signed', 'terms', 'contract_printed'],
   contract_printed: ['terms', 'contract_printed'],
   signed: ['contract_printed'],
@@ -196,23 +194,9 @@ app.post('/:id{[0-9]+}/favorites', async (c) => {
     return c.json({ favorite: false })
   }
 
-  // Al carrito sólo entra lo que de verdad se puede vender: lo incompleto
-  // (sin precio, sin foto…) o agotado se ve en el catálogo pero no se agrega.
-  const item = await loadItem(c.env.DB, s.store, itemId)
-  // Sin existencias manda sobre todo lo demás, aunque tampoco tenga precio.
-  if (item.quantity !== null && item.quantity <= 0) throw conflict(`«${item.name}» ya no tiene existencias.`, 'out_of_stock')
-  if (item.needs_review || item.price_cents <= 0) {
-    const falta = (item.review_fields ?? '').split(',').filter(Boolean)
-    if (item.price_cents <= 0 && !falta.includes('price')) falta.push('price')
-    throw conflict(
-      `«${item.name}» está incompleto (falta ${falta.map((f) => FALTA[f] ?? f).join(', ')}). Complétalo en Inventario antes de agregarlo.`,
-      'needs_review',
-    )
-  }
-  if (item.acquisition === 'unidad' && item.held_by_session !== null && item.held_by_session !== row.id) {
-    throw conflict('Ese vestido lo tiene otra novia en este momento.')
-  }
-
+  // Al carrito entra cualquier cosa del inventario: agotada, incompleta o que
+  // otra tableta esté viendo. Lo que falte se avisa en pantalla; no se bloquea.
+  await loadItem(c.env.DB, s.store, itemId)
   await run(c.env.DB, `INSERT OR IGNORE INTO session_favorites (session_id, item_id) VALUES (?,?)`, row.id, itemId)
   await takeHold(c.env.DB, row, itemId, s.store)
   return c.json({ favorite: true })
@@ -252,74 +236,39 @@ app.post('/:id{[0-9]+}/select', async (c) => {
   const row = await loadSession(c.env.DB, s.store, Number(c.req.param('id')))
   assertOpen(row)
   if (row.contract_id) throw conflict('Esta sesión ya tiene un vestido elegido.')
-  const body = await readJson<{ item_id?: number; accessory_item_ids?: number[] }>(c)
+  const body = await readJson<{ item_id?: number; accessory_item_ids?: number[]; prices?: Record<string, number> }>(c)
   // Ya no se pide el NIP aquí: la sesión la lleva la vendedora desde que
   // entró con el suyo, y elegir es pasar el carrito a las medidas.
 
   const item = await loadItem(c.env.DB, s.store, Number(body.item_id))
   if (item.kind !== 'dress') throw badRequest('Hay que elegir un vestido, no un accesorio.')
 
-  // Sin existencias manda sobre todo lo demás, también sobre un precio que falte.
-  if (item.quantity !== null && item.quantity <= 0) {
-    throw conflict(`«${item.name}» ya no tiene existencias.`, 'out_of_stock')
-  }
-
-  // An item with no price would hand the plan generator a total of zero and
-  // print a contract full of nonsense. The catalogue import brings in rows the
-  // website never priced on purpose, so this is a real case, not a corrupt one:
-  // refuse here and send the seller to fix it where it belongs.
-  if (item.price_cents <= 0) {
-    throw conflict(
-      `«${item.name}» no tiene precio. Ponle el precio en Inventario antes de elegirlo: sin precio el contrato saldría en ceros.`,
-      'needs_price',
-    )
-  }
-  if (item.needs_review) {
-    throw conflict(
-      `«${item.name}» está marcado por verificar. Revísalo en Inventario y completa lo que le falta antes de elegirlo.`,
-      'needs_review',
-    )
-  }
-
-  if (item.acquisition === 'unidad') {
-    if (item.held_by_session !== null && item.held_by_session !== row.id) {
-      throw conflict('Ese vestido lo está viendo otra clienta en este momento.')
-    }
-    if (!['available', 'watching'].includes(item.status)) {
-      throw conflict('Ese vestido ya no está disponible.')
-    }
-  }
-
   const accessoryIds = (body.accessory_item_ids ?? []).map(Number).filter(Boolean)
   const accessories = accessoryIds.length
-    ? await all<{ id: number; code: string; name: string; price_cents: number; needs_review: number; quantity: number | null }>(
+    ? await all<{ id: number; code: string; name: string; price_cents: number }>(
         c.env.DB,
-        `SELECT id, code, name, price_cents, needs_review, quantity FROM items
-         WHERE store_id = ? AND kind <> 'dress' AND id IN (${accessoryIds.map(() => '?').join(',')})`,
+        `SELECT id, code, name, price_cents FROM items
+         WHERE store_id = ? AND deleted_at IS NULL AND kind <> 'dress' AND id IN (${accessoryIds.map(() => '?').join(',')})`,
         s.store, ...accessoryIds)
     : []
-  // The same guard for the accessories: a veil the site never priced would add a
-  // line at zero to the contract and nobody would notice until it was signed.
-  const unpriced = accessories.find((a) => a.price_cents <= 0 || a.needs_review)
-  if (unpriced) {
-    throw conflict(
-      `«${unpriced.name}» no tiene precio o está por verificar. Complétalo en Inventario antes de agregarlo al contrato.`,
-      'needs_price',
-    )
+
+  // Cualquier artículo se puede vender aunque le falten datos. Si no tiene
+  // precio en el inventario vale el que se escribió en el carrito; si tampoco,
+  // cero (y se puede corregir después en la ficha de la clienta).
+  const priceOf = (i: { id: number; name: string; price_cents: number }): number => {
+    if (i.price_cents > 0) return i.price_cents
+    const typed = Math.trunc(Number(body.prices?.[String(i.id)] ?? 0))
+    if (!Number.isFinite(typed) || typed < 0) throw badRequest(`El precio de «${i.name}» no es válido.`)
+    return typed
   }
-  // Lo que ya está en cero no se puede vender otra vez. Lo que no lleva
-  // cantidad (quantity NULL) no se está contando y nunca entra aquí.
-  const outOfStock = accessories.find((a) => a.quantity !== null && a.quantity <= 0)
-  if (outOfStock) {
-    throw conflict(`«${outOfStock.name}» ya no tiene existencias.`, 'out_of_stock')
-  }
+  const total = [item, ...accessories].reduce((sum, i) => sum + priceOf(i), 0)
 
   const folio = await issueFolio(c.env.DB, s.store)
   const result = await run(
     c.env.DB,
     `INSERT INTO contracts (store_id, folio, seller_id, session_id, status, list_total_cents, total_cents)
      VALUES (?,?,?,?, 'draft', ?, ?)`,
-    s.store, folio, s.userId, row.id, item.price_cents, item.price_cents,
+    s.store, folio, s.userId, row.id, total, total,
   )
   const contractId = Number(result.meta.last_row_id)
 
@@ -328,16 +277,16 @@ app.post('/:id{[0-9]+}/select', async (c) => {
     stmt(c.env.DB, `UPDATE items SET status = 'available', held_by_session = NULL, updated_at = ?
                     WHERE held_by_session = ? AND id <> ? AND status = 'watching'`, nowIso(), row.id, item.id),
     stmt(c.env.DB, `UPDATE items SET status = CASE WHEN acquisition = 'pedido' THEN status ELSE 'watching' END,
-                    held_by_session = CASE WHEN acquisition = 'pedido' THEN NULL ELSE ? END, updated_at = ?
+                    held_by_session = CASE WHEN acquisition = 'pedido' THEN NULL ELSE IFNULL(held_by_session, ?) END, updated_at = ?
                     WHERE id = ?`, row.id, nowIso(), item.id),
     stmt(c.env.DB, `UPDATE kiosk_sessions SET contract_id = ? WHERE id = ?`, contractId, row.id),
     stmt(c.env.DB, `INSERT INTO contract_items (contract_id, item_id, description, price_cents, line_kind, sort)
-                    VALUES (?,?,?,?, 'dress', 0)`, contractId, item.id, `${item.name} (${item.code})`, item.price_cents),
+                    VALUES (?,?,?,?, 'dress', 0)`, contractId, item.id, `${item.name} (${item.code})`, priceOf(item)),
     // Los accesorios se eligen en la misma pantalla que el vestido, así que
     // entran al contrato desde ya y no hasta el plan de pago.
     ...accessories.map((a, i) =>
       stmt(c.env.DB, `INSERT INTO contract_items (contract_id, item_id, description, price_cents, line_kind, sort)
-                      VALUES (?,?,?,?, 'accessory', ?)`, contractId, a.id, `${a.name} (${a.code})`, a.price_cents, i + 1)),
+                      VALUES (?,?,?,?, 'accessory', ?)`, contractId, a.id, `${a.name} (${a.code})`, priceOf(a), i + 1)),
     // El mismo hecho, en el renglón de la sesión: un contrato anulado sigue
     // existiendo, pero lo que la vendedora escogió es del historial de la
     // clienta y no puede depender de qué le pase después al contrato.
@@ -389,7 +338,7 @@ app.post('/:id{[0-9]+}/bride', async (c) => {
   await c.env.DB.batch([
     stmt(c.env.DB, `UPDATE kiosk_sessions SET customer_id = ? WHERE id = ?`, customerId, row.id),
     stmt(c.env.DB, `UPDATE contracts SET customer_id = ?, updated_at = ? WHERE id = ?`, customerId, nowIso(), contract.id),
-    ...(body.color ? [stmt(c.env.DB, `UPDATE items SET color = ?, updated_at = ? WHERE contract_id IS NULL AND id = (SELECT item_id FROM contract_items WHERE contract_id = ? AND line_kind = 'dress')`, body.color, nowIso(), contract.id)] : []),
+    ...(body.color ? [stmt(c.env.DB, `UPDATE items SET color = ?, updated_at = ? WHERE id = (SELECT item_id FROM contract_items WHERE contract_id = ? AND line_kind = 'dress')`, body.color, nowIso(), contract.id)] : []),
     ...advance(c.env.DB, row, 'bride_data', name),
   ])
   return c.json({ customer_id: customerId })
@@ -411,167 +360,51 @@ app.post('/:id{[0-9]+}/sheet-printed', async (c) => {
 /**
  * Las medidas nunca se capturan: la evidencia es la foto de la hoja firmada.
  * No existe ni un solo campo numérico de medidas en el sistema.
+ *
+ * Con `deferred` se dejan para después: la venta sigue y la hoja se sube luego
+ * desde la ficha de la clienta.
  */
 app.post('/:id{[0-9]+}/sheet-signed', async (c) => {
   const s = c.get('session')
   const row = await loadSession(c.env.DB, s.store, Number(c.req.param('id')))
   assertOpen(row)
   const contract = await contractOf(c.env.DB, row)
+  const { deferred } = await readJson<{ deferred?: boolean }>(c)
   const photo = await one<{ id: string }>(
     c.env.DB, `SELECT id FROM files WHERE contract_id = ? AND kind = 'measurement_sheet' LIMIT 1`, contract.id,
   )
-  if (!photo) throw conflict('Falta la foto de la hoja de medidas firmada. Tómala antes de seguir.')
-  await c.env.DB.batch(advance(c.env.DB, row, 'sheet_signed', photo.id))
+  if (!photo && deferred !== true) {
+    throw conflict('Falta la foto de la hoja de medidas firmada. Tómala antes de seguir, o deja las medidas para después.')
+  }
+  await c.env.DB.batch(advance(c.env.DB, row, 'sheet_signed', photo ? photo.id : 'medidas pendientes'))
   return c.json({ ok: true })
 })
 
 // ──────────────────────────────────────────────── planes y contrato ──
-interface Extras { accessory_item_ids?: number[]; surcharge_ids?: number[] }
-
-async function quote(db: D1Database, store: string, contract: ContractRow, extras: Extras) {
-  const dressLine = await one<{ item_id: number; price_cents: number }>(
-    db, `SELECT item_id, price_cents FROM contract_items WHERE contract_id = ? AND line_kind = 'dress'`, contract.id,
-  )
-  const dressPrice = dressLine?.price_cents ?? 0
-
-  // Si la petición no trae accesorios, valen los que ya están en el contrato
-  // desde la pantalla de selección: una sola fuente de verdad.
-  const chosen = extras.accessory_item_ids ?? (
-    await all<{ item_id: number }>(
-      db, `SELECT item_id FROM contract_items WHERE contract_id = ? AND line_kind = 'accessory' AND item_id IS NOT NULL`, contract.id)
-  ).map((r) => r.item_id)
-
-  const accessories = chosen.length
-    ? await all<{ id: number; code: string; name: string; price_cents: number; quantity: number | null }>(
-        db,
-        `SELECT id, code, name, price_cents, quantity FROM items
-         WHERE store_id = ? AND id IN (${chosen.map(() => '?').join(',')})`,
-        store, ...chosen,
-      )
-    : []
-  const surcharges = extras.surcharge_ids?.length
-    ? await all<{ id: number; name: string; amount_cents: number; pct: number }>(
-        db,
-        `SELECT id, name, amount_cents, pct FROM surcharges
-         WHERE store_id = ? AND active = 1 AND id IN (${extras.surcharge_ids.map(() => '?').join(',')})`,
-        store, ...extras.surcharge_ids,
-      )
-    : []
-
-  const surchargeLines = surcharges.map((sc) => ({
-    ...sc,
-    charge_cents: sc.amount_cents > 0 ? sc.amount_cents : pctOf(dressPrice, sc.pct),
-  }))
-  const list_total_cents =
-    dressPrice +
-    accessories.reduce((sum, a) => sum + a.price_cents, 0) +
-    surchargeLines.reduce((sum, sc) => sum + sc.charge_cents, 0)
-
-  return { dressPrice, accessories, surchargeLines, list_total_cents }
-}
-
-async function loadPlans(db: D1Database, store: string): Promise<Plan[]> {
-  const rows = await all<Plan & { splits: string }>(
-    db, `SELECT * FROM plans WHERE store_id = ? AND active = 1 ORDER BY sort, id`, store,
-  )
-  return rows.map((r) => ({ ...r, splits: parseSplits(r.splits) }))
-}
-
-/** Vista previa: qué planes caben y cómo quedaría el calendario. */
-app.post('/:id{[0-9]+}/quote', async (c) => {
-  const s = c.get('session')
-  const row = await loadSession(c.env.DB, s.store, Number(c.req.param('id')))
-  const contract = await contractOf(c.env.DB, row)
-  const extras = await readJson<Extras>(c)
-  const { list_total_cents, accessories, surchargeLines } = await quote(c.env.DB, s.store, contract, extras)
-
-  const store = await one<{ min_days_before_wedding: number }>(c.env.DB, `SELECT min_days_before_wedding FROM stores WHERE id = ?`, s.store)
-  const customer = contract.customer_id
-    ? await one<{ wedding_date: string | null }>(c.env.DB, `SELECT wedding_date FROM customers WHERE id = ?`, contract.customer_id)
-    : null
-
-  const { offers, rejected } = evaluatePlans({
-    plans: await loadPlans(c.env.DB, s.store),
-    listTotalCents: list_total_cents,
-    signedOn: todayISO(),
-    weddingDate: customer?.wedding_date ?? null,
-    minDaysBeforeWedding: store?.min_days_before_wedding ?? 0,
-  })
-  return c.json({
-    list_total_cents,
-    accessories,
-    surcharges: surchargeLines,
-    offers,
-    // Cuando no cabe ninguno, la vendedora necesita saber qué restricción falló.
-    rejected: rejected.map((r) => ({ plan_name: r.plan.name, reason: r.reason, detail: r.detail })),
-    wedding_date: customer?.wedding_date ?? null,
-  })
-})
-
+/**
+ * El plan de pago de esta clienta, armado a mano: cada pago con su monto (en
+ * pesos o en porcentaje) y su fecha. Las fechas se escriben aquí y son las que
+ * salen impresas en el contrato que se lleva; no se vuelven a calcular al
+ * firmar. Se puede volver a este paso mientras no se firme.
+ */
 app.post('/:id{[0-9]+}/terms', async (c) => {
   const s = c.get('session')
   const row = await loadSession(c.env.DB, s.store, Number(c.req.param('id')))
   assertOpen(row)
   const contract = await contractOf(c.env.DB, row)
-  const body = await readJson<Extras & { plan_id?: number }>(c)
-  const planId = Number(body.plan_id)
-  if (!planId) throw badRequest('Escoge un plan de pago.')
-
-  const { dressPrice, accessories, surchargeLines, list_total_cents } = await quote(c.env.DB, s.store, contract, body)
-  const store = await one<{ min_days_before_wedding: number }>(c.env.DB, `SELECT min_days_before_wedding FROM stores WHERE id = ?`, s.store)
-  const customer = contract.customer_id
-    ? await one<{ wedding_date: string | null }>(c.env.DB, `SELECT wedding_date FROM customers WHERE id = ?`, contract.customer_id)
-    : null
-
-  const { offers, rejected } = evaluatePlans({
-    plans: await loadPlans(c.env.DB, s.store),
-    listTotalCents: list_total_cents,
-    signedOn: todayISO(),
-    weddingDate: customer?.wedding_date ?? null,
-    minDaysBeforeWedding: store?.min_days_before_wedding ?? 0,
-  })
-  const offer = offers.find((o) => o.plan.id === planId)
-  if (!offer) {
-    const why = rejected.find((r) => r.plan.id === planId)
-    throw conflict(why ? `Ese plan no aplica: ${why.detail}` : 'Ese plan no aplica para este precio o esta fecha de evento.')
-  }
-  // Esta pantalla puede cambiar los accesorios respecto a los que se eligieron
-  // al escoger el vestido: el mismo cuidado de allá, por si alguno se vendió
-  // en lo que tanto pasó entre un paso y otro.
-  const outOfStock = accessories.find((a) => a.quantity !== null && a.quantity <= 0)
-  if (outOfStock) {
-    throw conflict(`«${outOfStock.name}» ya no tiene existencias.`, 'out_of_stock')
-  }
-
-  // Las parcialidades se escriben aquí, al escoger el plan, y ya no se vuelven
-  // a tocar: el contrato se imprime ANTES de la firma, así que estas fechas son
-  // las que salen en el papel que la novia se lleva. Se guarda con qué día se
-  // generaron; si la firma cae en otro día, /sign se niega y hay que reimprimir.
+  const body = await readJson<PlanInput>(c)
+  const discount = readDiscount(body.discount_cents, contract)
+  const total = contract.total_cents + contract.discount_cents - discount
+  const { schedule, name } = parsePlan(body.rows, total)
   const generatedOn = todayISO()
-  const lines = [
-    stmt(c.env.DB, `DELETE FROM installments WHERE contract_id = ?`, contract.id),
-    ...offer.schedule.map((r) =>
-      stmt(c.env.DB, `INSERT INTO installments (contract_id, seq, due_type, due_date, amount_cents) VALUES (?,?,?,?,?)`,
-        contract.id, r.seq, r.due_type, r.due_date, r.amount_cents)),
-    stmt(c.env.DB, `DELETE FROM contract_items WHERE contract_id = ? AND line_kind <> 'dress'`, contract.id),
-    ...accessories.map((a, i) =>
-      stmt(c.env.DB, `INSERT INTO contract_items (contract_id, item_id, description, price_cents, line_kind, sort)
-                      VALUES (?,?,?,?, 'accessory', ?)`, contract.id, a.id, `${a.name} (${a.code})`, a.price_cents, i + 1)),
-    ...surchargeLines.map((sc, i) =>
-      stmt(c.env.DB, `INSERT INTO contract_items (contract_id, item_id, description, price_cents, line_kind, sort)
-                      VALUES (?,?,?,?, 'surcharge', ?)`, contract.id, null, sc.name, sc.charge_cents, 100 + i)),
-    stmt(c.env.DB, `UPDATE contracts SET plan_id = ?, plan_name = ?, list_total_cents = ?, discount_cents = ?, total_cents = ?,
-                                         schedule_generated_on = ?, updated_at = ?
-                    WHERE id = ?`, offer.plan.id, offer.plan.name, list_total_cents, offer.discount_cents, offer.total_cents,
-                    generatedOn, nowIso(), contract.id),
-    ...advance(c.env.DB, row, 'terms', offer.plan.name),
-    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'terms', after: { plan: offer.plan.name, total_cents: offer.total_cents } }),
-  ]
-  await c.env.DB.batch(lines)
-  return c.json({
-    plan: offer.plan.name, total_cents: offer.total_cents, schedule: offer.schedule,
-    dress_price_cents: dressPrice, schedule_generated_on: generatedOn,
-  })
+  await c.env.DB.batch([
+    ...replacePlanStmts(c.env.DB, contract.id, schedule),
+    stmt(c.env.DB, `UPDATE contracts SET plan_id = NULL, plan_name = ?, discount_cents = ?, total_cents = ?, schedule_generated_on = ?, updated_at = ?
+                    WHERE id = ?`, name, discount, total, generatedOn, nowIso(), contract.id),
+    ...advance(c.env.DB, row, 'terms', name),
+    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'terms', after: { schedule, discount_cents: discount, total_cents: total } }),
+  ])
+  return c.json({ plan: name, total_cents: total, schedule, schedule_generated_on: generatedOn })
 })
 
 app.post('/:id{[0-9]+}/contract-printed', async (c) => {
@@ -584,49 +417,36 @@ app.post('/:id{[0-9]+}/contract-printed', async (c) => {
 })
 
 /**
- * Firmar: el contrato sale de borrador sólo con las dos fotos (hoja de medidas
- * y contrato). Las parcialidades NO se vuelven a generar aquí: ya se
- * escribieron al escoger el plan y son las que salieron impresas. El papel
- * firmado es el registro legal, así que la base de datos se ajusta al papel y
- * no al revés.
+ * Firmar: el contrato sale de borrador con la foto del contrato firmado. (La de
+ * las medidas se pidió en su paso, o se dejó para después a propósito.) El plan
+ * no se vuelve a generar: es el que salió impreso.
  */
 app.post('/:id{[0-9]+}/sign', async (c) => {
   const s = c.get('session')
   const row = await loadSession(c.env.DB, s.store, Number(c.req.param('id')))
   assertOpen(row)
   const contract = await contractOf(c.env.DB, row)
-  if (!contract.plan_id) throw conflict('Falta escoger el plan de pago.')
 
-  const docs = await all<{ kind: string }>(c.env.DB, `SELECT DISTINCT kind FROM files WHERE contract_id = ?`, contract.id)
-  const kinds = new Set(docs.map((d) => d.kind))
-  if (!kinds.has('measurement_sheet')) throw conflict('Falta la foto de la hoja de medidas firmada.')
-  if (!kinds.has('contract')) throw conflict('Falta la foto del contrato firmado. Tómala antes de activar el contrato.')
-
-  // Si se firma en un día distinto al que se generó el calendario, el papel que
-  // la novia tiene enfrente trae otras fechas de vencimiento que las que
-  // quedarían guardadas. No se corrige ninguno de los dos en silencio: se
-  // reimprime.
-  const signedOn = todayISO()
-  if (contract.schedule_generated_on && contract.schedule_generated_on !== signedOn) {
-    throw conflict(
-      `El contrato impreso trae el calendario del ${formatDateMX(contract.schedule_generated_on)} y hoy es ` +
-        `${formatDateMX(signedOn)}: las fechas de pago del papel ya no son las de hoy. ` +
-        'Vuelve a imprimir el contrato con las fechas nuevas y que lo firme sobre ese.',
-      'stale_schedule',
-    )
-  }
+  const photo = await one<{ id: string }>(c.env.DB, `SELECT id FROM files WHERE contract_id = ? AND kind = 'contract' LIMIT 1`, contract.id)
+  if (!photo) throw conflict('Falta la foto del contrato firmado. Tómala antes de activar el contrato.')
 
   const schedule = await all<{ seq: number; due_type: string; due_date: string | null; amount_cents: number }>(
     c.env.DB, `SELECT seq, due_type, due_date, amount_cents FROM installments WHERE contract_id = ? ORDER BY seq`, contract.id,
   )
-  if (schedule.length === 0) throw conflict('Este contrato no tiene calendario de pagos. Vuelve a escoger el plan.')
+  const planned = schedule.reduce((sum, r) => sum + r.amount_cents, 0)
+  if (!contract.plan_name || planned !== contract.total_cents) throw conflict('Falta armar el plan de pago.')
 
-  const dress = await one<{ item_id: number | null }>(
-    c.env.DB, `SELECT item_id FROM contract_items WHERE contract_id = ? AND line_kind = 'dress'`, contract.id,
-  )
+  // Vender descuenta uno de cada cosa del inventario, haya o no haya: la
+  // cantidad puede quedar en negativo y se corrige a mano. Va antes de activar
+  // el contrato y sólo si sigue en borrador: un doble toque no descuenta dos veces.
+  const sold = await all<{ item_id: number }>(
+    c.env.DB, `SELECT item_id FROM contract_items WHERE contract_id = ? AND item_id IS NOT NULL`, contract.id)
   const now = nowIso()
   const statements: D1PreparedStatement[] = [
-    stmt(c.env.DB, `UPDATE contracts SET status = 'active', signed_at = ?, updated_at = ? WHERE id = ? AND status = 'draft'`,
+    ...sold.map((l) => sellOneStmt(c.env.DB, l.item_id, now, contract.id)),
+    // Lo que esta sesión estaba viendo vuelve a verse disponible.
+    stmt(c.env.DB, `UPDATE items SET status = 'available', held_by_session = NULL WHERE held_by_session = ? AND status = 'watching'`, row.id),
+    stmt(c.env.DB, `UPDATE contracts SET status = 'active', signed_at = ?, signed_total_cents = total_cents, updated_at = ? WHERE id = ? AND status = 'draft'`,
       now, now, contract.id),
     ...advance(c.env.DB, row, 'signed', contract.folio),
     auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'active', before: { status: 'draft' }, after: { status: 'active', folio: contract.folio } }),
@@ -645,60 +465,6 @@ app.post('/:id{[0-9]+}/sign', async (c) => {
     stmt(c.env.DB, `INSERT INTO session_events (session_id, stage, detail) VALUES (?, 'closed', ?)`, row.id, `won: contrato firmado · folio ${contract.folio}`),
     auditStmt(c.env.DB, { session: s, entity: 'kiosk_session', entityId: row.id, action: 'close', after: { outcome: 'won', reason: 'Contrato firmado y activado' } }),
   ]
-
-  if (dress?.item_id) {
-    const item = await loadItem(c.env.DB, s.store, dress.item_id)
-    // Igual que con los accesorios: firmar es la venta de verdad, y lo que
-    // lleva cantidad se descuenta aquí.
-    if (item.quantity !== null) {
-      if (item.quantity <= 0) throw conflict(`«${item.name}» ya no tiene existencias.`, 'out_of_stock')
-      statements.push(
-        stmt(c.env.DB, `UPDATE items SET quantity = quantity - 1, updated_at = ? WHERE id = ? AND quantity > 0`, now, item.id),
-      )
-    }
-    if (item.acquisition === 'unidad') {
-      // Un vestido único vive en un solo contrato vigente a la vez.
-      const clash = await one<{ folio: string }>(
-        c.env.DB,
-        `SELECT folio FROM contracts c JOIN items i ON i.contract_id = c.id
-         WHERE i.id = ? AND c.status IN ('active','paid','delivered') AND c.id <> ?`,
-        item.id, contract.id,
-      )
-      if (clash) throw conflict(`Ese vestido ya está en el contrato ${clash.folio}.`)
-      statements.push(
-        stmt(c.env.DB, `UPDATE items SET status = 'reserved', contract_id = ?, held_by_session = NULL, updated_at = ?
-                        WHERE id = ? AND status IN ('watching','available')`, contract.id, nowIso(), item.id),
-        auditStmt(c.env.DB, { session: s, entity: 'item', entityId: item.id, action: 'reserve', before: { status: item.status }, after: { status: 'reserved' } }),
-      )
-    }
-  }
-
-  /*
-   * Firmar es la venta de verdad: hasta aquí los accesorios sólo vivían en un
-   * contrato todavía borrador, que se puede abandonar sin que nada haya
-   * pasado de verdad con las existencias. Sólo se descuenta lo que lleva
-   * cantidad: lo que no (quantity NULL) no se está contando.
-   */
-  const accessoryLines = await all<{ item_id: number }>(
-    c.env.DB,
-    `SELECT item_id FROM contract_items WHERE contract_id = ? AND line_kind = 'accessory' AND item_id IS NOT NULL`,
-    contract.id,
-  )
-  if (accessoryLines.length > 0) {
-    const accessoryItems = await all<{ id: number; name: string; quantity: number | null }>(
-      c.env.DB,
-      `SELECT id, name, quantity FROM items WHERE id IN (${accessoryLines.map(() => '?').join(',')})`,
-      ...accessoryLines.map((l) => l.item_id),
-    )
-    const stocked = accessoryItems.filter((a) => a.quantity !== null)
-    const outOfStock = stocked.find((a) => (a.quantity as number) <= 0)
-    if (outOfStock) throw conflict(`«${outOfStock.name}» ya no tiene existencias.`, 'out_of_stock')
-    for (const a of stocked) {
-      statements.push(
-        stmt(c.env.DB, `UPDATE items SET quantity = quantity - 1, updated_at = ? WHERE id = ? AND quantity > 0`, now, a.id),
-      )
-    }
-  }
 
   await c.env.DB.batch(statements)
   return c.json({ folio: contract.folio, status: 'active', schedule })

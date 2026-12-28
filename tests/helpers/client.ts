@@ -41,12 +41,17 @@ export class Kiosk {
     return { status: res.status, error: json.error ?? '' }
   }
 
-  async upload(kind: string, contractId?: number): Promise<string> {
+  async del<T>(path: string): Promise<T> {
+    return this.unwrap<T>(await this.raw(path, { method: 'DELETE' }))
+  }
+
+  async upload(kind: string, contractId?: number, label?: string): Promise<string> {
     const form = new FormData()
     // El contenido no importa aquí; el tipo y el peso sí, que es lo que valida.
     form.set('file', new Blob([new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4])], { type: 'image/webp' }), 'foto.webp')
     form.set('kind', kind)
     if (contractId) form.set('contract_id', String(contractId))
+    if (label) form.set('label', label)
     const res = await this.raw('/api/uploads', { method: 'POST', body: form })
     const json = (await res.json()) as { id?: string; error?: string }
     if (!res.ok || !json.id) throw new Error(`no se pudo subir la foto: ${json.error}`)
@@ -67,11 +72,8 @@ export class Kiosk {
 /**
  * Un SQL directo contra la misma base local que sirve el Worker de pruebas.
  *
- * Existe para una sola cosa: envejecer una fila y simular que pasó un día. No
- * hay forma de mover el reloj del Worker desde fuera, y la regla que se prueba
- * —firmar en un día distinto al que se imprimió el calendario— sólo se puede
- * provocar así. Ninguna prueba lo usa para preparar datos que la API sepa
- * crear.
+ * Sólo para lo que la API ya no deja crear pero la base real sí puede traer:
+ * una fila vieja sin cantidad, una en negativo, un contrato con fecha de ayer.
  */
 export async function sql(command: string): Promise<void> {
   execFileSync('npx', [

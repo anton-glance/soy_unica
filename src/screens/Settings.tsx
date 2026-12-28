@@ -19,7 +19,6 @@ interface Store {
 interface SettingsData {
   store: Store
   users: { id: number; name: string; role: string; active: number }[]
-  plans: { id: number; name: string; splits: string; max_months: number; discount_pct: number; min_price_cents: number; active: number }[]
   commissions: {
     id: number; priority: number; min_price_cents: number; max_price_cents: number | null
     rate_pct: number; basis: string; period: string; active: number
@@ -336,7 +335,7 @@ function Retention({ store, floors, onSaved }: { store: Store; floors: Record<st
   )
 }
 
-const PLACEHOLDERS = '{{bride_name}} {{apellido}} {{phone}} {{wedding_date}} {{dress}} {{code}} {{color}} {{total}} {{anticipo}} {{plan_name}} {{schedule_table}} {{accessories}} {{store}} {{address}} {{folio}} {{date}}'
+const PLACEHOLDERS = '{{bride_name}} {{apellido}} {{phone}} {{wedding_date}} {{dress}} {{code}} {{color}} {{total}} {{anticipo}} {{plan_summary}} {{schedule_table}} {{plan_name}} {{accessories}} {{store}} {{address}} {{folio}} {{date}}'
 
 function Template({ store, onSaved }: { store: Store; onSaved: () => Promise<void> }) {
   const [template, setTemplate] = useState(store.contract_template)
@@ -357,6 +356,14 @@ function Template({ store, onSaved }: { store: Store; onSaved: () => Promise<voi
       <p className="lede">
         Es el contrato de la tienda, palabra por palabra. Marcadores disponibles: {PLACEHOLDERS}
       </p>
+      <p className="muted" style={{ marginBottom: 'var(--space-8)' }}>
+        El plan de cada clienta entra con <b>{'{{plan_summary}}'}</b> (en una frase) o <b>{'{{schedule_table}}'}</b> (un renglón por pago).
+      </p>
+      {!/\{\{\s*(plan_summary|schedule_table)\s*\}\}/.test(template) && (
+        <p className="state late" role="status">
+          Este texto no trae ninguno de los dos: el contrato impreso saldría sin el plan de pago de la clienta.
+        </p>
+      )}
       <Field label="Texto del contrato">
         {(id) => (
           <textarea
@@ -387,16 +394,6 @@ function Catalogs({ data, onSaved }: { data: SettingsData; onSaved: () => Promis
   return (
     <>
       <div className="panel">
-        <h3 style={{ marginBottom: 'var(--space-6)' }}>Planes de pago</h3>
-        <p className="lede">
-          Son un conjunto fijo — no hay planes a la medida, son imposibles de seguir — pero sus
-          números sí se editan: el descuento de contado, hasta qué precio aplica un plan, a cuántos
-          meses.
-        </p>
-        {data.plans.map((plan) => <PlanRow key={plan.id} plan={plan} onSaved={onSaved} />)}
-      </div>
-
-      <div className="panel">
         <h3 style={{ marginBottom: 'var(--space-6)' }}>Comisiones</h3>
         <p className="lede">
           Lo que gana quien vende, sobre lo que la clienta pagó (no sobre el precio de lista): una
@@ -408,63 +405,6 @@ function Catalogs({ data, onSaved }: { data: SettingsData; onSaved: () => Promis
         {data.commissions.map((c) => <CommissionRow key={c.id} commission={c} onSaved={onSaved} />)}
       </div>
     </>
-  )
-}
-
-function PlanRow({ plan, onSaved }: { plan: SettingsData['plans'][number]; onSaved: () => Promise<void> }) {
-  const [form, setForm] = useState(() => ({
-    name: plan.name,
-    splits: (JSON.parse(plan.splits) as number[]).join(','),
-    max_months: String(plan.max_months),
-    discount_pct: String(plan.discount_pct),
-    min_price: String(plan.min_price_cents / 100),
-  }))
-  const splitNumbers = form.splits.split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n))
-  const splitsValid = splitNumbers.length > 0 && splitNumbers.reduce((a, b) => a + b, 0) === 100
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value })
-
-  return (
-    <div className="panel" style={{ background: 'var(--ivory)', opacity: plan.active ? 1 : .6 }}>
-      <div className="f3">
-        <Field label="Nombre">{(id) => <input id={id} type="text" value={form.name} onChange={set('name')} />}</Field>
-        <Field label="Parcialidades (%)" hint="Separadas por coma, en orden. Deben sumar 100.">
-          {(id) => <input id={id} type="text" value={form.splits} onChange={set('splits')} />}
-        </Field>
-        <Field label="Meses para liquidar" hint="0 = se liquida al recoger el vestido">
-          {(id) => <input id={id} type="text" inputMode="numeric" value={form.max_months} onChange={set('max_months')} />}
-        </Field>
-      </div>
-      <div className="two">
-        <Field label="Descuento (%)">{(id) => <input id={id} type="text" inputMode="decimal" value={form.discount_pct} onChange={set('discount_pct')} />}</Field>
-        <Field label="Precio mínimo del vestido" hint="0 = sin mínimo">
-          {(id) => <input id={id} type="text" inputMode="decimal" value={form.min_price} onChange={set('min_price')} />}
-        </Field>
-      </div>
-      {!splitsValid && <p className="err">Las parcialidades deben sumar 100.</p>}
-      <div className="row">
-        <ActionButton
-          disabled={!splitsValid || !form.name.trim()}
-          onAction={async () => {
-            await patch(`/settings/plans/${plan.id}`, {
-              name: form.name.trim(),
-              splits: JSON.stringify(splitNumbers),
-              max_months: Number(form.max_months) || 0,
-              discount_pct: Number(form.discount_pct) || 0,
-              min_price_cents: parseMoney(form.min_price) ?? 0,
-            })
-            await onSaved()
-          }}
-        >
-          Guardar
-        </ActionButton>
-        <ActionButton
-          className="btn-quiet"
-          onAction={async () => { await patch(`/settings/plans/${plan.id}`, { active: plan.active ? 0 : 1 }); await onSaved() }}
-        >
-          {plan.active ? 'Desactivar' : 'Activar'}
-        </ActionButton>
-      </div>
-    </div>
   )
 }
 

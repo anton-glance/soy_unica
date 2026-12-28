@@ -7,8 +7,8 @@ import { reviewFields, NO_CODE_PREFIX } from '../worker/lib/items'
  *
  * The shop has been run from memory for ten years: an incomplete row is the
  * normal case, not corruption, so the import keeps it and the system says which
- * rows want her attention. What it must never do is let an incomplete row reach
- * a contract, because a price of zero prints a contract full of nonsense.
+ * rows want her attention. It is only a notice: an incomplete row can still be
+ * sold, and a missing price is typed in at the sale.
  */
 
 interface ItemRow {
@@ -74,7 +74,7 @@ describe('the flag is derived, never typed', () => {
   it('is set on creation from what the row actually holds — a new item has no photo yet either', async () => {
     const { id } = await owner.post<{ id: number }>('/api/items', {
       code: 'rev-1', name: 'Mantilla sin precio', kind: 'mantilla',
-      acquisition: 'unidad', condition: 'nuevo', price_cents: 0, cost_cents: 0, size: '',
+      acquisition: 'unidad', condition: 'nuevo', price_cents: 0, cost_cents: 0, size: '', quantity: 1,
     })
     unpriced = id
     const { item } = await owner.get<{ item: ItemRow }>(`/api/items/${id}`)
@@ -118,46 +118,24 @@ describe('the flag is derived, never typed', () => {
   })
 })
 
-describe('an incomplete item cannot reach a contract', () => {
-  it('refuses a dress with no price, in Spanish, and says where to fix it', async () => {
+describe('an incomplete item can be sold all the same', () => {
+  it('a dress with no price takes the one typed at the sale; an accessory without one goes at zero', async () => {
     const { id } = await owner.post<{ id: number }>('/api/items', {
-      code: 'rev-2', name: 'Luccienna', kind: 'dress',
-      acquisition: 'pedido', condition: 'nuevo', price_cents: 0,
+      code: `${NO_CODE_PREFIX}luccienna`, name: 'Luccienna', kind: 'dress',
+      acquisition: 'pedido', condition: 'nuevo', price_cents: 0, quantity: 1,
     })
-    const refusal = await seller.refusal(`/api/sessions/${sessionId}/select`, { item_id: id, pin: '1111' })
-    expect(refusal.status).toBe(409)
-    expect(refusal.error).toMatch(/no tiene precio/)
-    expect(refusal.error).toMatch(/Inventario/)
-  })
-
-  it('refuses a dress that is priced but still flagged', async () => {
-    const { id } = await owner.post<{ id: number }>('/api/items', {
-      code: `${NO_CODE_PREFIX}camellia`, name: 'Camellia', kind: 'dress',
-      acquisition: 'pedido', condition: 'nuevo', price_cents: 2_100_000,
-    })
-    const refusal = await seller.refusal(`/api/sessions/${sessionId}/select`, { item_id: id, pin: '1111' })
-    expect(refusal.status).toBe(409)
-    expect(refusal.error).toMatch(/por verificar/)
-  })
-
-  it('refuses an accessory with no price, so no line ever lands at zero', async () => {
-    const dress = await owner.post<{ id: number }>('/api/items', {
-      code: 'rev-3', name: 'Nova', brand: 'Lanesta', kind: 'dress',
-      acquisition: 'pedido', condition: 'nuevo', price_cents: 1_950_000, quantity: 3,
-    })
-    // Sin foto, el vestido mismo quedaría marcado por verificar y la prueba
-    // fallaría antes de llegar al accesorio, que es lo que de verdad importa
-    // probar aquí.
-    const dressPhoto = await owner.upload('item_photo')
-    await owner.put(`/api/items/${dress.id}/photos`, { photos: [{ file_id: dressPhoto, is_primary: true }] })
     const veil = await owner.post<{ id: number }>('/api/items', {
       code: 'rev-4', name: 'Velo catedral', kind: 'otros',
-      acquisition: 'pedido', condition: 'nuevo', price_cents: 0,
+      acquisition: 'pedido', condition: 'nuevo', price_cents: 0, quantity: 0,
     })
-    const refusal = await seller.refusal(`/api/sessions/${sessionId}/select`, {
-      item_id: dress.id, accessory_item_ids: [veil.id], pin: '1111',
+    await seller.post(`/api/sessions/${sessionId}/favorites`, { item_id: id })
+    const { folio } = await seller.post<{ folio: string }>(`/api/sessions/${sessionId}/select`, {
+      item_id: id, accessory_item_ids: [veil.id], prices: { [id]: 1_950_000 },
     })
-    expect(refusal.status).toBe(409)
-    expect(refusal.error).toMatch(/Velo catedral/)
+    const d = await seller.get<{ contract: { total_cents: number }; lines: { item_id: number; price_cents: number }[] }>(`/api/contracts/${folio}`)
+    expect(d.contract.total_cents).toBe(1_950_000)
+    expect(d.lines.find((l) => l.item_id === veil.id)?.price_cents).toBe(0)
+    // El precio tecleado es de esta venta: el inventario no cambia.
+    expect((await owner.get<{ item: ItemRow }>(`/api/items/${id}`)).item.price_cents).toBe(0)
   })
 })

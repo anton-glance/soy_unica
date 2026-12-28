@@ -394,6 +394,28 @@ right after a deploy, this is the first thing to check — re-run the migration
 command above; it is always safe to run again ([§"Is it safe to run
 twice?"](#is-it-safe-to-run-twice)).
 
+### Before applying 0020 and 0021
+
+These two rebuild the `items` and `contract_items` tables to change what they
+allow, so take a backup first:
+
+```bash
+npx wrangler d1 export soy-unica --remote --output=before-0020.sql
+```
+
+What they change in the data:
+
+- Items no longer have reserved/tailoring/ready/sold statuses. Anything in one of
+  those goes back to «Disponible» and its sewing and delivery dates move to its
+  contract. Quantities are not touched.
+- Each branch gets four client statuses. No client is assigned one.
+- The sentence in the contract template that listed the three fixed plans is
+  replaced by `{{plan_summary}}`. If that sentence had been edited, the template
+  is left as it is and Ajustes shows a warning until one of the two
+  plan markers is added.
+
+Apply them and deploy right after: the old Worker does not know the new tables.
+
 ## 13. Google Drive backup (optional)
 
 "Descargar todo" works with no setup. The weekly Google Drive backup needs a

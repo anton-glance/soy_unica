@@ -44,27 +44,29 @@ async function candidates(db: D1Database, store: string): Promise<{ deletable: C
 
   for (const group of groups) {
     if (group.months === 0) continue
-    const rows = await all<Candidate & { balance_cents: number | null; delivered_at: string | null; item_status: string | null }>(
+    const rows = await all<Candidate & { balance_cents: number | null; delivered_at: string | null; item_status: string | null; item_deleted_at: string | null }>(
       db,
       `SELECT f.id, f.r2_key, f.kind, f.bytes, f.created_at, f.archived_at, f.contract_id,
               c.total_cents - IFNULL((SELECT SUM(p.amount_cents) FROM payments p
                  WHERE p.contract_id = c.id AND p.voided_at IS NULL), 0) AS balance_cents,
-              i.delivered_at AS delivered_at, i.status AS item_status
+              c.delivered_at AS delivered_at, i.status AS item_status, i.deleted_at AS item_deleted_at
        FROM files f
        LEFT JOIN contracts c ON c.id = f.contract_id
-       LEFT JOIN items i ON i.contract_id = c.id
+       LEFT JOIN item_photos ip ON ip.file_id = f.id
+       LEFT JOIN items i ON i.id = ip.item_id
        WHERE f.store_id = ?
          AND f.kind IN (${group.kinds.map(() => '?').join(',')})
-         AND f.created_at < datetime('now', ?)`,
+         AND f.created_at < datetime('now', ?)
+       GROUP BY f.id`,
       store, ...group.kinds, `-${group.months} months`,
     )
 
     for (const row of rows) {
       const entry: Candidate = { ...row, reason: '' }
       // La retención de fotos de artículo corre sólo una vez que ya no está en
-      // el catálogo activo — vendido, o retirado a mano por la dueña, que es
-      // como se quita casi todo lo que se manda a hacer, no sólo lo vendido.
-      if (row.kind === 'item_photo' && row.item_status !== 'sold' && row.item_status !== 'retired') {
+      // el catálogo: retirado o quitado a mano por la dueña. Venderse no
+      // cuenta, porque el mismo artículo se puede volver a vender.
+      if (row.kind === 'item_photo' && row.item_status !== 'retired' && !row.item_deleted_at) {
         continue
       }
       if (row.balance_cents !== null && row.balance_cents > 0) {

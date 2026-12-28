@@ -2,13 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { Kiosk } from './helpers/client'
 
 /**
- * C1 — Escoger un plan tiene que llevar al contrato impreso.
- *
- * El bloqueo que se reportó estaba en la pantalla: el panel del plan no era el
- * botón, así que «Guardar el plan» quedaba deshabilitado en silencio. Este
- * recorrido deja amarrado el camino completo del lado del servidor —cotizar,
- * escoger el plan, imprimir— para que un plan escogido nunca vuelva a quedarse
- * sin contrato.
+ * El plan armado para la clienta tiene que llegar completo al contrato impreso.
  */
 
 interface KioskItem { id: number; kind: string; acquisition: string; price_cents: number; name: string; code: string }
@@ -42,27 +36,31 @@ beforeAll(async () => {
   await tablet.post(`/api/sessions/${sessionId}/sheet-signed`)
 })
 
-describe('de escoger el plan al contrato impreso', () => {
-  it('la cotización ofrece los planes de la tienda', async () => {
-    const quote = await tablet.post<{ offers: { plan: { id: number; name: string } }[] }>(
-      `/api/sessions/${sessionId}/quote`, {})
-    expect(quote.offers.length).toBeGreaterThan(0)
-    // Nunca puede quedar en «ningún plan cabe» para una boda a más de un año.
-    expect(quote.offers.map((o) => o.plan.name)).toContain('40/30/30')
+describe('del plan armado al contrato impreso', () => {
+  it('un plan que no suma el total, sin fecha o sin pagos se rechaza', async () => {
+    const terms = (rows: unknown[]) => tablet.refusal(`/api/sessions/${sessionId}/terms`, { rows })
+    expect((await terms([])).status).toBe(400)
+    expect((await terms([{ pct: 100, due_type: 'fixed' }])).status).toBe(400)
+    const short = await terms([{ pct: 50, due_type: 'fixed', due_date: '2027-02-01' }])
+    expect(short.status).toBe(409)
+    expect(short.error).toMatch(/faltan/)
+    expect((await terms([{ pct: 120, due_type: 'on_pickup' }])).status).toBeGreaterThanOrEqual(400)
   })
 
-  it('escoger el plan guarda el calendario y adelanta la sesión', async () => {
-    const quote = await tablet.post<{ offers: { plan: { id: number; name: string } }[] }>(
-      `/api/sessions/${sessionId}/quote`, {})
-    const plan = quote.offers.find((o) => o.plan.name === '20 × 5') ?? quote.offers[0]
-
-    const terms = await tablet.post<{ total_cents: number; schedule: Installment[] }>(
-      `/api/sessions/${sessionId}/terms`, { plan_id: plan?.plan.id })
-
-    expect(terms.schedule.length).toBeGreaterThan(0)
+  it('mezcla pesos y porcentaje, con descuento, y adelanta la sesión', async () => {
+    const total = dress.price_cents - 100_000
+    const terms = await tablet.post<{ total_cents: number; schedule: Installment[] }>(`/api/sessions/${sessionId}/terms`, {
+      discount_cents: 100_000,
+      rows: [
+        { pct: 50, due_type: 'fixed', due_date: '2027-02-01' },
+        { amount_cents: 300_000, due_type: 'fixed', due_date: '2027-03-01' },
+        { amount_cents: total - Math.round(total / 2) - 300_000, due_type: 'on_pickup' },
+      ],
+    })
+    expect(terms.total_cents).toBe(total)
+    expect(terms.schedule).toHaveLength(3)
     expect(terms.schedule.reduce((a, r) => a + r.amount_cents, 0)).toBe(terms.total_cents)
 
-    // Lo que cierra el bug: después de guardar el plan la sesión avanza sola.
     const state = await tablet.get<{ session: { stage: string } }>(`/api/sessions/${sessionId}`)
     expect(state.session.stage).toBe('terms')
   })
@@ -77,7 +75,6 @@ describe('de escoger el plan al contrato impreso', () => {
     }>(`/api/contracts/${folio}/print`)
 
     expect(print.contract.folio).toBe(folio)
-    expect(print.contract.plan_name).toBeTruthy()
     expect(print.installments.length).toBeGreaterThan(0)
 
     // El cuerpo es la plantilla real con los marcadores ya resueltos: nada de
@@ -85,6 +82,8 @@ describe('de escoger el plan al contrato impreso', () => {
     expect(print.contract_body).not.toMatch(/\{\{/)
     expect(print.contract_body).toContain('Paulina')
     expect(print.contract_body).toContain(dress.name)
+    // El plan completo va dentro del texto: porcentaje, monto y fechas.
+    expect(print.contract_body).toMatch(/Plan de pago pactado:.*50%.*\$3,000.*recoger/s)
 
     const state = await tablet.get<{ session: { stage: string } }>(`/api/sessions/${sessionId}`)
     expect(state.session.stage).toBe('contract_printed')

@@ -72,9 +72,13 @@ const ITEM_STATUS: Record<string, string> = {
   available: 'Disponible', watching: 'Viendo ahora', reserved: 'Reservado', tailoring: 'En costura',
   tailored: 'Costura lista', ready: 'Listo para entrega', sold: 'Vendido', retired: 'Retirado',
 }
+const pct = (v: unknown): Cell => (v === null || v === undefined || v === '' ? null : Number(v))
 const KIND: Record<string, string> = { dress: 'Vestido', mantilla: 'Mantilla', tiara: 'Tiara', cinto: 'Cinto', otros: 'Otro' }
 const METHOD: Record<string, string> = { cash: 'Efectivo', transfer: 'Transferencia', points: 'Puntos' }
-const LINE: Record<string, string> = { dress: 'Vestido', accessory: 'Accesorio', surcharge: 'Cargo', gift_credit: 'Crédito' }
+const LINE: Record<string, string> = {
+  dress: 'Vestido', accessory: 'Accesorio', surcharge: 'Cargo', gift_credit: 'Crédito',
+  shipping: 'Envío', alteration: 'Ajuste del vestido', other: 'Otro concepto',
+}
 const OUTCOME: Record<string, string> = { won: 'Se vendió', lost: 'No se vendió', abandoned: 'Abandonada' }
 const POINTS_KIND: Record<string, string> = { manual: 'Manual', payment: 'Pago con puntos', payment_void: 'Pago cancelado (devueltos)' }
 const FILE_KIND: Record<string, string> = {
@@ -115,6 +119,7 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
   const customers = new Map(t('customers').map((c) => [id(c.id), c]))
   const contracts = new Map(t('contracts').map((c) => [id(c.id), c]))
   const items = new Map(t('items').map((i) => [id(i.id), i]))
+  const statuses = new Map(t('client_statuses').map((x) => [id(x.id), s(x.name)]))
   const customerName = (cid: unknown) => {
     const c = customers.get(id(cid))
     return c ? `${s(c.name)} ${s(c.apellido)}`.trim() : ''
@@ -149,7 +154,7 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
     }
     rows.push([{ text: '← Todas las clientas', sheet: 'Todo' }], [], [{ bold: 'Clienta' }])
     rows.push(['Clienta ID', cid], ['Nombre', s(c.name)], ['Apellido', s(c.apellido)], ['Teléfono', s(c.phone)],
-      ['Fecha de boda', date(c.wedding_date)], ['Alta', datetime(c.created_at)],
+      ['Fecha de boda', date(c.wedding_date)], ['Estado', statuses.get(id(c.status_id)) ?? ''], ['Alta', datetime(c.created_at)],
       ['Puntos', (pointsByCustomer.get(cid) ?? []).reduce((a, p) => a + n(p.points), 0)])
     if (s(c.source)) rows.push(['Origen', s(c.source)])
     if (s(c.notes)) rows.push(['Notas', s(c.notes)])
@@ -164,12 +169,14 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
         ['Descuento', money(k.discount_cents)],
         ['Ajustes de valor', money((adjByContract.get(kid) ?? []).reduce((a, x) => a + n(x.delta_cents), 0))],
         ['Total', money(k.total_cents)], ['Pagado', money(paid)], ['Saldo', money(n(k.total_cents) - paid)],
+        ['Entró a costura', datetime(k.tailoring_started_at)], ['Terminó la costura', datetime(k.tailoring_done_at)],
+        ['Se le avisó', datetime(k.ready_notified_at)], ['Se entregó', datetime(k.delivered_at)],
         ['Carpeta de documentos', { text: folder, href: folder }])
-      section('Lo que se llevó', ['Tipo', 'Descripción', 'Precio', 'Agregado después'],
-        (linesByContract.get(kid) ?? []).map((l) => [LINE[s(l.line_kind)] ?? s(l.line_kind), s(l.description), money(l.price_cents), datetime(l.added_at)]))
-      section('Plan de pagos', ['Número', 'Vence', 'Monto'],
+      section('Lo que se llevó', ['Tipo', 'Descripción', 'Precio', 'Agregado después', 'Detalle'],
+        (linesByContract.get(kid) ?? []).map((l) => [LINE[s(l.line_kind)] ?? s(l.line_kind), s(l.description), money(l.price_cents), datetime(l.added_at), s(l.note)]))
+      section('Plan de pagos', ['Número', 'Vence', 'Monto', '% pactado'],
         (installmentsByContract.get(kid) ?? []).sort((a, b) => n(a.seq) - n(b.seq))
-          .map((x) => [n(x.seq), x.due_type === 'on_pickup' ? 'Al recoger' : date(x.due_date), money(x.amount_cents)]))
+          .map((x) => [n(x.seq), x.due_type === 'on_pickup' ? 'Al recoger' : date(x.due_date), money(x.amount_cents), pct(x.pct)]))
       section('Pagos', ['Fecha', 'Monto', 'Forma de pago', 'Nota', 'Cobró', 'Cancelado', 'Motivo de cancelación', 'Comprobante'],
         (paymentsByContract.get(kid) ?? []).map((p) => {
           const file = (filesByPayment.get(id(p.id)) ?? [])[0]
@@ -183,7 +190,7 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
       section('Comentarios', ['Fecha', 'Escribió', 'Comentario'],
         (commentsByContract.get(kid) ?? []).map((x) => [datetime(x.created_at), users.get(id(x.created_by)) ?? '', s(x.body)]))
       section('Documentos', ['Documento', 'Fecha', 'Foto'],
-        (docsByContract.get(kid) ?? []).map((d) => [FILE_KIND[d.kind] ?? d.kind, datetime(d.created_at), { text: 'Ver foto', href: inStore(d.path, store) }]))
+        (docsByContract.get(kid) ?? []).map((d) => [d.label ?? FILE_KIND[d.kind] ?? d.kind, datetime(d.created_at), { text: 'Ver foto', href: inStore(d.path, store) }]))
     }
 
     section('Puntos', ['Fecha', 'Puntos', 'Tipo', 'Motivo', 'Registró'],
@@ -240,7 +247,7 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
     await add(`${F}/Clientes.xlsx`, [
       {
         name: 'Todo',
-        columns: ['Clienta ID', 'Nombre', 'Apellido', 'Teléfono', 'Fecha de boda', 'Contratos', 'Total', 'Pagado', 'Saldo',
+        columns: ['Clienta ID', 'Nombre', 'Apellido', 'Teléfono', 'Fecha de boda', 'Estado', 'Contratos', 'Total', 'Pagado', 'Saldo',
           'Puntos', 'Alta', 'Ficha', 'Carpeta de documentos'],
         rows: storeCustomers.map((c) => {
           const own = contractsByCustomer.get(id(c.id)) ?? []
@@ -248,7 +255,7 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
           const paid = own.reduce((a, k) => a + livePaid(id(k.id)), 0)
           const main = own.find((k) => k.status !== 'void' && k.status !== 'draft')
           return [
-            id(c.id), s(c.name), s(c.apellido), s(c.phone), date(c.wedding_date), own.map((k) => s(k.folio)).join(', '),
+            id(c.id), s(c.name), s(c.apellido), s(c.phone), date(c.wedding_date), statuses.get(id(c.status_id)) ?? '', own.map((k) => s(k.folio)).join(', '),
             money(total), money(paid), money(total - paid),
             (pointsByCustomer.get(id(c.id)) ?? []).reduce((a, p) => a + n(p.points), 0), datetime(c.created_at),
             { text: 'Abrir', sheet: sheetOf(c) },
@@ -265,7 +272,7 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
     await add(`${F}/Ventas.xlsx`, [
       ...withMonths(
         ['Contrato ID', 'Folio', 'Estado', 'Fecha de firma', 'Clienta ID', 'Clienta', 'Teléfono', 'Fecha de boda', 'Vendedora',
-          'Plan', 'Precio de lista', 'Descuento', 'Ajustes de valor', 'Total', 'Pagado', 'Saldo', 'Vestido', 'Accesorios',
+          'Plan', 'Precio de lista', 'Descuento', 'Ajustes de valor', 'Total', 'Pagado', 'Saldo', 'Vestido', 'Accesorios y otros cargos',
           'Comentarios', 'Histórico importado', 'Carpeta de documentos', 'Alta'],
         storeContracts.map((c) => {
           const cid = id(c.id)
@@ -281,7 +288,7 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
               money((adjByContract.get(cid) ?? []).reduce((a, x) => a + n(x.delta_cents), 0)),
               money(c.total_cents), money(paid), money(n(c.total_cents) - paid),
               lines.filter((l) => l.line_kind === 'dress').map((l) => s(l.description)).join(', '),
-              lines.filter((l) => l.line_kind === 'accessory').map((l) => s(l.description)).join(', '),
+              lines.filter((l) => l.line_kind !== 'dress').map((l) => s(l.description)).join(', '),
               (commentsByContract.get(cid) ?? []).map((x) => s(x.body)).join(' | '), yesNo(c.imported),
               contractFolder({ id: n(c.id), folio: s(c.folio), customer_name: customerName(c.customer_id) }),
               datetime(c.created_at),
@@ -291,18 +298,18 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
       ),
       {
         name: 'Renglones',
-        columns: ['Renglón ID', 'Contrato ID', 'Folio', 'Tipo', 'Descripción', 'Artículo ID', 'Precio', 'Agregado después'],
+        columns: ['Renglón ID', 'Contrato ID', 'Folio', 'Tipo', 'Descripción', 'Artículo ID', 'Precio', 'Agregado después', 'Detalle'],
         rows: t('contract_items').filter((l) => s(contracts.get(id(l.contract_id))?.store_id) === store).map((l) => [
           id(l.id), id(l.contract_id), s(contracts.get(id(l.contract_id))?.folio), LINE[s(l.line_kind)] ?? s(l.line_kind),
-          s(l.description), id(l.item_id), money(l.price_cents), datetime(l.added_at),
+          s(l.description), id(l.item_id), money(l.price_cents), datetime(l.added_at), s(l.note),
         ]),
       },
       {
         name: 'Plan de pagos',
-        columns: ['Parcialidad ID', 'Contrato ID', 'Folio', 'Número', 'Vence', 'Al recoger', 'Monto'],
+        columns: ['Parcialidad ID', 'Contrato ID', 'Folio', 'Número', 'Vence', 'Al recoger', 'Monto', '% pactado'],
         rows: t('installments').filter((i) => s(contracts.get(id(i.contract_id))?.store_id) === store).map((i) => [
           id(i.id), id(i.contract_id), s(contracts.get(id(i.contract_id))?.folio), n(i.seq), date(i.due_date),
-          i.due_type === 'on_pickup' ? 'Sí' : '', money(i.amount_cents),
+          i.due_type === 'on_pickup' ? 'Sí' : '', money(i.amount_cents), pct(i.pct),
         ]),
       },
       {
@@ -373,7 +380,8 @@ export async function buildExport(tables: Tables, fileRows: ExportFile[], genera
   await add('Ajustes.xlsx', [
     rawSheet('Sucursales', t('stores')),
     rawSheet('Usuarias', t('users')),
-    rawSheet('Planes de pago', t('plans')),
+    rawSheet('Estados de clientas', t('client_statuses')),
+    rawSheet('Planes anteriores', t('plans')),
     rawSheet('Comisiones', t('commission_rules')),
     rawSheet('Categorías de gasto', t('expense_categories')),
     rawSheet('Cargos', t('surcharges')),
@@ -420,7 +428,7 @@ MTY/ y CDMX/  — una carpeta por sucursal, con lo mismo adentro:
                     «Abrir carpeta» abre su carpeta de fotos.
   Ventas.xlsx       Un renglón por contrato: total, pagado, saldo, plan,
                     comentarios. «Todo» + una hoja por mes de firma. También
-                    «Renglones» (vestido y accesorios), «Plan de pagos»,
+                    «Renglones» (vestido, accesorios, envíos, ajustes), «Plan de pagos»,
                     «Comentarios» y «Ajustes de valor» (cada cambio de total
                     con su motivo).
   Pagos.xlsx        Cada abono, también los cancelados (con su motivo).
@@ -439,8 +447,8 @@ MTY/ y CDMX/  — una carpeta por sucursal, con lo mismo adentro:
     Sin asignar/                                fotos subidas que nunca se
                                                 amarraron a ningún registro
 
-Ajustes.xlsx      Sucursales, usuarias (sin NIP), planes de pago, comisiones,
-                  categorías de gasto, cargos y créditos.
+Ajustes.xlsx      Sucursales, usuarias (sin NIP), estados de clientas, planes de
+                  pago anteriores, comisiones, categorías de gasto, cargos y créditos.
 Bitácora.xlsx     Quién cambió qué y cuándo, desde el primer día.
 Datos originales/ Cada tabla de la base de datos, tal cual, en CSV (UTF-8).
                   Es lo que necesita quien vaya a cargar esto en otro sistema.

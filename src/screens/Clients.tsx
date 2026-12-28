@@ -6,14 +6,20 @@ import { todayLocal } from '../lib/period'
 import { useNavigate } from '../lib/router'
 import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
+import { PlanBuilder, planFrom, readPlan } from '../components/PlanBuilder'
+import { PrintOverlay } from '../components/PrintOverlay'
 import type { PhotoKind } from '../lib/image'
 import { Field } from '../components/Field'
 import { Dialog } from '../components/Dialog'
 import { Screen } from '../components/Screen'
-import { GownArt } from '../components/GownArt'
 import { SESSION_KEY, LOST_REASONS } from './SalesSession'
 import { STAGE_LABEL } from './Tiles'
 import { RowDelete } from '../components/RowDelete'
+import { ContractLines, type ContractLine } from './ContractLines'
+import { EditCustomer, StatusManager, StatusSelect, type ClientStatusOption } from './ClientStatus'
+import { PrintContrato } from './PrintContrato'
+import { PrintMedidas } from './PrintMedidas'
+import { shownPct } from '../../shared/plan'
 import { ContractLog, ContractTotal, PointsPanel, type Adjustment, type TimelineEntry } from './ClientExtras'
 
 const LOST_LABEL: Record<string, string> = Object.fromEntries(LOST_REASONS.map((r) => [r.value, r.label]))
@@ -21,6 +27,7 @@ const LOST_LABEL: Record<string, string> = Object.fromEntries(LOST_REASONS.map((
 interface ClientRow {
   customer_id: number; name: string; apellido: string; phone: string
   registrada: string; wedding_date: string | null
+  status_id: number | null; status_name: string | null
   session_id: number | null; session_stage: string | null; closed_at_stage: string | null
   outcome: string | null; closed_at: string | null
   folio: string | null; contract_status: string | null
@@ -30,7 +37,8 @@ interface ClientRow {
 const SOLD_STATUSES = new Set(['active', 'paid', 'delivered'])
 
 /**
- * Un solo estado por clienta, de principio a fin — antes la tabla sólo decía
+ * Hasta dónde va cada clienta («Avance»), calculado solo — el «Estado» es
+ * aparte y se pone a mano. Antes la tabla sólo decía
  * la fecha de la boda, que no dice nada de dónde va la venta. La etapa de la
  * sesión cuenta hasta dónde llegó; el contrato y lo pagado, de ahí en
  * adelante. Es el avance real, no si al final compró o no: una sesión perdida
@@ -61,7 +69,7 @@ function clientStatus(row: ClientRow): ClientStatus {
 /** Columns sortable client-side: the list is capped at a few hundred rows. */
 const COLS = [
   ['name', 'Nombre'], ['phone', 'Teléfono'], ['registrada', 'Registrada'],
-  ['status', 'Estado'], ['total_cents', 'Total'], ['balance_cents', 'Saldo'],
+  ['status_name', 'Estado'], ['status', 'Avance'], ['total_cents', 'Total'], ['balance_cents', 'Saldo'],
 ] as const
 
 export function ClientsModule() {
@@ -101,6 +109,9 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
   const { me } = useSession()
   const owner = me?.role === 'owner'
   const [reload, setReload] = useState(0)
+  const [statuses, setStatuses] = useState<ClientStatusOption[]>([])
+  const [label, setLabel] = useState<number | null>(null)
+  const [managing, setManaging] = useState(false)
 
   useEffect(() => {
     // `stale` descarta la respuesta de una búsqueda vieja que llegue después de
@@ -108,12 +119,12 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
     // que se tecleó.
     let stale = false
     const timer = window.setTimeout(() => {
-      void get<{ results: ClientRow[] }>(`/clients?q=${encodeURIComponent(q.trim())}`)
-        .then(({ data }) => { if (!stale) { setResults(data.results); setError(null) } })
+      void get<{ results: ClientRow[]; statuses: ClientStatusOption[] }>(`/clients?q=${encodeURIComponent(q.trim())}${label ? `&status=${label}` : ''}`)
+        .then(({ data }) => { if (!stale) { setResults(data.results); setStatuses(data.statuses); setError(null) } })
         .catch((err: Error) => { if (!stale) setError(err.message) })
     }, 200)
     return () => { stale = true; window.clearTimeout(timer) }
-  }, [q, reload])
+  }, [q, reload, label])
 
   const counts = Object.fromEntries(STATUS_ORDER.map((st) => [st, results.filter((r) => clientStatus(r) === st).length])) as Record<ClientStatus, number>
 
@@ -147,7 +158,18 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
           <a className="btn-quiet" href="/api/clients/export">Exportar CSV</a>
         </div>
 
-        <div className="row" style={{ marginBottom: 'var(--space-9)' }}>
+        {/* Dos filtros distintos: la etiqueta puesta a mano y, abajo, el avance. */}
+        <div className="row filter-row">
+          <span className="filter-row__name">Estado</span>
+          {statuses.map((s) => (
+            <button key={s.id} type="button" className="chip chip--sm" aria-pressed={label === s.id} onClick={() => setLabel(label === s.id ? null : s.id)}>
+              {s.name} ({s.clients})
+            </button>
+          ))}
+          {owner && <button type="button" className="btn-link btn-link--small" onClick={() => setManaging(true)}>Editar estados</button>}
+        </div>
+        <div className="row filter-row" style={{ marginBottom: 'var(--space-9)' }}>
+          <span className="filter-row__name">Avance</span>
           <button type="button" className="chip chip--sm" aria-pressed={chip === 'todas'} onClick={() => setChip('todas')}>
             Todas ({results.length})
           </button>
@@ -159,7 +181,7 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
         </div>
 
         <div>
-          <table className="tbl">
+          <table className="tbl tbl--clients">
             <thead>
               <tr>
                 {COLS.map(([key, label]) => (
@@ -181,6 +203,13 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
                   <td className="model">{[row.name, row.apellido].filter(Boolean).join(' ') || 'Sin nombre'}</td>
                   <td className="mono">{formatPhoneMX(row.phone)}</td>
                   <td className="mono">{dateMX(row.registrada.slice(0, 10))}</td>
+                  <td className="status-cell" onClick={(e) => e.stopPropagation()}>
+                    <StatusSelect
+                      key={`${row.customer_id}:${row.status_id}`}
+                      customerId={row.customer_id} value={row.status_id} statuses={statuses}
+                      onChanged={() => setReload((k) => k + 1)}
+                    />
+                  </td>
                   <td><span className={`bdg ${STATUS_TONE[status]}`}>{STATUS_LABEL[status]}</span></td>
                   <td className="mono">{row.total_cents > 0 ? money(row.total_cents) : '—'}</td>
                   <td className="mono">{row.balance_cents > 0 ? money(row.balance_cents) : row.total_cents > 0 ? 'liquidado' : '—'}</td>
@@ -199,6 +228,18 @@ function ClientList({ onBack, onOpen }: { onBack: () => void; onOpen: (row: Clie
           </table>
         </div>
       </div>
+      {managing && (
+        <StatusManager
+          statuses={statuses}
+          onClose={() => setManaging(false)}
+          onChanged={async () => {
+            const { data } = await get<{ statuses: ClientStatusOption[] }>('/clients/statuses')
+            setStatuses(data.statuses)
+            if (label && !data.statuses.some((s) => s.id === label)) setLabel(null)
+            setReload((k) => k + 1)
+          }}
+        />
+      )}
     </Screen>
   )
 }
@@ -209,12 +250,14 @@ interface Coverage {
   amount_cents: number; applied_cents: number; remaining_cents: number; status: string
 }
 interface Detail {
-  contract: { id: number; folio: string; status: string; plan_name: string | null; total_cents: number; imported: number; notes: string | null }
-  customer: { id: number; name: string; apellido: string; phone: string; wedding_date: string | null } | null
-  item: { id: number; code: string; name: string; status: string; ready_notified_at: string | null } | null
-  lines: { id: number; description: string; price_cents: number; line_kind: string; added_at: string | null }[]
+  contract: { id: number; folio: string; status: string; plan_name: string | null; total_cents: number; discount_cents: number; imported: number; notes: string | null }
+  customer: { id: number; name: string; apellido: string; phone: string; wedding_date: string | null; status_id: number | null } | null
+  lines: ContractLine[]
+  installments: { id: number; pct: number | null; amount_cents: number; due_type: 'fixed' | 'on_pickup'; due_date: string | null }[]
+  progress: { action: string; label: string; at: string | null; problem: string | null }[]
+  store: { min_days_before_wedding: number } | null
   payments: { id: number; paid_at: string; amount_cents: number; method: string; receipt_folio: string | null; voided_at: string | null; void_reason: string | null }[]
-  documents: { id: string; kind: string; created_at: string; payment_id: number | null }[]
+  documents: { id: string; kind: string; label: string | null; created_at: string; payment_id: number | null }[]
   ledger: { total_cents: number; paid_cents: number; balance_cents: number; coverage: Coverage[]; next_due: Coverage | null; overdue: Coverage[] }
   seller: { name: string } | null
   hotel: { days_charged: number; amount_cents: number }
@@ -232,8 +275,9 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
   const [detail, setDetail] = useState<Detail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
-  const [addingAccessory, setAddingAccessory] = useState(false)
-  const [removing, setRemoving] = useState<{ id: number; description: string; price_cents: number } | null>(null)
+  const [dialog, setDialog] = useState<'customer' | 'plan' | 'document' | null>(null)
+  const [printing, setPrinting] = useState<'contrato' | 'medidas' | null>(null)
+  const [statuses, setStatuses] = useState<ClientStatusOption[]>([])
 
   const [amount, setAmount] = useState('')
   const [amountFocused, setAmountFocused] = useState(false)
@@ -256,6 +300,15 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
   }, [folio])
 
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void get<{ statuses: ClientStatusOption[] }>('/clients/statuses').then(({ data }) => setStatuses(data.statuses)).catch(() => undefined)
+  }, [])
+
+  function say(message: string) {
+    setToast(message)
+    window.setTimeout(() => setToast(null), 5000)
+  }
+  const saved = async (message: string) => { await load(); say(message) }
 
   // «Monto recibido» empieza en blanco: lo teclea quien cobra. Sólo la fecha
   // viene llena (hoy).
@@ -283,7 +336,8 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
   const canPay = !settled && cents > 0 && (method !== 'points' || pointsProblem === null)
 
   const signed = ['active', 'paid', 'delivered'].includes(detail.contract.status)
-  const docOf = (kind: string) => detail.documents.find((d) => d.kind === kind)
+  const docOf = (kind: string) => detail.documents.find((d) => d.kind === kind && !d.label)
+  const named = detail.documents.filter((d) => d.label)
   const receipts = detail.documents.filter((d) => d.kind === 'receipt')
 
   // Item 15: cada dato con su etiqueta — antes era una sola línea de puntos sin
@@ -293,6 +347,16 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
     detail.customer?.wedding_date && `Fecha de boda: ${dateMX(detail.customer.wedding_date)}`,
     `Contrato: ${detail.contract.folio}`,
   ].filter(Boolean)
+
+  if (printing) {
+    return (
+      <PrintOverlay>
+        {printing === 'contrato'
+          ? <PrintContrato folio={detail.contract.folio} onBack={() => setPrinting(null)} />
+          : <PrintMedidas folio={detail.contract.folio} onBack={() => setPrinting(null)} />}
+      </PrintOverlay>
+    )
+  }
 
   return (
     <Screen
@@ -309,55 +373,56 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
               Contrato histórico, importado del libro de pagos · sus abonos no tienen comprobante
             </p>
           )}
-          <p className="muted" style={{ margin: 0 }}>{infoParts.join(' · ')}</p>
+          <div className="client-info">
+            <p className="muted" style={{ margin: 0 }}>{infoParts.join(' · ')}</p>
+            {detail.customer && <button type="button" className="btn-link btn-link--small" onClick={() => setDialog('customer')}>Editar datos</button>}
+          </div>
+          {detail.customer && (
+            <div className="client-info client-info--status">
+              <span className="muted">Estado</span>
+              <StatusSelect
+                key={`${detail.customer.id}:${detail.customer.status_id}`}
+                customerId={detail.customer.id} value={detail.customer.status_id} statuses={statuses}
+                onChanged={() => void load()}
+              />
+            </div>
+          )}
         </div>
 
         <div className="panel">
-          <div className="inv-head" style={{ marginBottom: 'var(--space-6)' }}>
-            <h3 style={{ margin: 0 }}>Lo que se llevó</h3>
-            {/* Sólo accesorios: el vestido siempre necesita sesión y medidas. */}
-            {signed && <button type="button" className="btn-quiet" onClick={() => setAddingAccessory(true)}>Agregar</button>}
-          </div>
-          <div className="hist">
-            {detail.lines.map((line) => (
-              <div key={line.id}>
-                <span>{line.description}{line.added_at && <span className="muted"> · agregado {dateMX(line.added_at.slice(0, 10))}</span>}</span>
-                <span className="row row--tight">
-                  <span className="mono">{money(line.price_cents)}</span>
-                  {line.line_kind === 'accessory' && signed && (
-                    <button type="button" className="btn-link btn-link--small" onClick={() => setRemoving(line)}>Quitar</button>
-                  )}
-                </span>
-              </div>
-            ))}
-            {detail.lines.length === 0 && <p className="muted">Sin renglones registrados.</p>}
-          </div>
+          <ContractLines
+            folio={detail.contract.folio} lines={detail.lines} total={detail.ledger.total_cents}
+            editable={signed} onChange={saved}
+          />
           <ContractTotal
             folio={detail.contract.folio}
             total={detail.ledger.total_cents}
             paid={detail.ledger.paid_cents}
             canAdjust={signed}
-            onDone={async (message) => {
-              await load()
-              setToast(message)
-              window.setTimeout(() => setToast(null), 5000)
-            }}
+            onDone={saved}
           />
         </div>
 
         {detail.customer && <PointsPanel key={`${detail.customer.id}:${detail.points_balance}`} customerId={detail.customer.id} onChange={setPoints} onSaved={load} />}
 
         <div className="panel">
-          <h3 style={{ marginBottom: 'var(--space-6)' }}>Plan de pago{detail.contract.plan_name ? ` · ${detail.contract.plan_name}` : ''}</h3>
+          <div className="inv-head" style={{ marginBottom: 'var(--space-6)' }}>
+            <h3 style={{ margin: 0 }}>Plan de pago{detail.contract.plan_name ? ` · ${detail.contract.plan_name}` : ''}</h3>
+            {signed && <button type="button" className="btn-quiet" onClick={() => setDialog('plan')}>Cambiar plan</button>}
+          </div>
+          {detail.ledger.coverage.length === 0 && <p className="muted">Sin plan de pago registrado.</p>}
           <table className="sched">
             <thead><tr><th>Pago</th><th>Vence</th><th>Monto</th><th>Estado</th></tr></thead>
             <tbody>
-              {detail.ledger.coverage.map((row) => (
+              {detail.ledger.coverage.map((row, i) => {
+                const agreed = detail.installments[i]
+                const pct = agreed ? shownPct(agreed, detail.ledger.total_cents, detail.installments.length) : null
+                return (
                 <tr key={row.id} className={next?.id === row.id ? 'due' : ''}>
                   <td>{row.seq} de {detail.ledger.coverage.length}</td>
                   <td>{row.due_type === 'on_pickup' ? 'Al recoger' : dateMX(row.due_date)}</td>
                   <td className="mono">
-                    {money(row.amount_cents)}
+                    {money(row.amount_cents)}{pct !== null && <span className="muted"> ({pct}%)</span>}
                     {row.applied_cents > 0 && row.remaining_cents > 0 && (
                       <><br /><span className="muted">faltan {money(row.remaining_cents)}</span></>
                     )}
@@ -372,7 +437,8 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
                           : <span className="state wait">pendiente</span>}
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
 
@@ -396,7 +462,7 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
         </div>
 
         {settled ? (
-          <div className="panel"><p className="state">Contrato liquidado. El vestido pasa a listo para entrega en cuanto termine la costura.</p></div>
+          <div className="panel"><p className="state">Contrato liquidado.</p></div>
         ) : (
           <div className="panel">
             <h3 style={{ marginBottom: 'var(--space-8)' }}>Nuevo pago</h3>
@@ -535,13 +601,54 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
           </div>
         </div>
 
+        {signed && (
+          <div className="panel">
+            <h3 style={{ marginBottom: 'var(--space-6)' }}>Avance del vestido</h3>
+            <div className="hist">
+              {detail.progress.map((step) => (
+                <div key={step.action}>
+                  <span>{step.label}</span>
+                  {step.at
+                    ? <span className="state">{dateMX(step.at.slice(0, 10))}</span>
+                    : step.problem
+                      ? <span className="muted progress-wait">{step.problem}</span>
+                      : (
+                        <ActionButton className="btn-quiet" onAction={async () => {
+                          await post(`/contracts/${encodeURIComponent(detail.contract.folio)}/progress`, { action: step.action })
+                          await saved(`${step.label}: registrado.`)
+                        }}>
+                          Registrar
+                        </ActionButton>
+                      )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="panel">
-          <h3 style={{ marginBottom: 'var(--space-8)' }}>Documentos</h3>
+          <div className="inv-head" style={{ marginBottom: 'var(--space-8)' }}>
+            <h3 style={{ margin: 0 }}>Documentos</h3>
+            <div className="row">
+              <button type="button" className="btn-link btn-link--small" onClick={() => setPrinting('medidas')}>Imprimir hoja de medidas</button>
+              <button type="button" className="btn-link btn-link--small" onClick={() => setPrinting('contrato')}>Imprimir contrato</button>
+              <button type="button" className="btn-quiet" onClick={() => setDialog('document')}>Agregar documento</button>
+            </div>
+          </div>
           <div className="docs">
-            <DocCard label="Hoja de medidas" doc={docOf('measurement_sheet')} />
-            <DocCard label="Contrato" doc={docOf('contract')} />
+            <DocCard label="Hoja de medidas" doc={docOf('measurement_sheet')} kind="measurement_sheet" contractId={detail.contract.id} onUploaded={load} />
+            <DocCard label="Contrato" doc={docOf('contract')} kind="contract" contractId={detail.contract.id} onUploaded={load} />
             <DocCard label="Ajustes de medidas" doc={docOf('adjustments')} kind="adjustments" contractId={detail.contract.id} onUploaded={load} />
             <DocCard label="Entrega del vestido" doc={docOf('delivery')} kind="delivery" contractId={detail.contract.id} onUploaded={load} />
+            {named.map((doc) => (
+              <DocCard
+                key={doc.id} label={doc.label ?? ''} doc={doc}
+                onRemove={async () => {
+                  await post(`/contracts/${encodeURIComponent(detail.contract.folio)}/documents/${doc.id}/remove`)
+                  await saved('Documento quitado.')
+                }}
+              />
+            ))}
             {/* Item 20: el comprobante de cada pago también es un documento —
                 antes se subía y quedaba invisible aquí, sólo dentro del abono. */}
             {receipts.map((doc) => {
@@ -562,155 +669,76 @@ function ContractView({ folio, onBack }: { folio: string; onBack: () => void }) 
       </div>
       {toast && <div className="toast">{toast}</div>}
 
-      {removing && (
-        <Dialog
-          title="Quitar accesorio"
-          onCancel={() => setRemoving(null)}
-          closeLabel="Cancelar"
-          narrow
-          actions={
-            <>
-              <button type="button" className="btn-quiet" onClick={() => setRemoving(null)}>Cancelar</button>
-              <ActionButton
-                done="Quitado"
-                onAction={async () => {
-                  await post(`/contracts/${encodeURIComponent(detail.contract.folio)}/accessories/${removing.id}/remove`)
-                  setRemoving(null)
-                  await load()
-                  setToast('Accesorio quitado. Se restó del total.')
-                  window.setTimeout(() => setToast(null), 4000)
-                }}
-              >
-                Quitar
-              </ActionButton>
-            </>
-          }
-        >
-          <p>
-            ¿Quitar <b>{removing.description}</b> del contrato? El total pasa de <b className="mono">{money(detail.ledger.total_cents)}</b> a{' '}
-            <b className="mono">{money(detail.ledger.total_cents - removing.price_cents)}</b> y la pieza regresa al inventario.
-          </p>
-        </Dialog>
+      {dialog === 'customer' && detail.customer && (
+        <EditCustomer customer={detail.customer} onClose={() => setDialog(null)} onSaved={async () => { setDialog(null); await saved('Datos guardados.') }} />
       )}
-
-      {addingAccessory && (
-        <AddAccessory
-          folio={detail.contract.folio}
-          total={detail.ledger.total_cents}
-          onClose={() => setAddingAccessory(false)}
-          onAdded={async () => {
-            setAddingAccessory(false)
-            await load()
-            setToast('Accesorio agregado. Se sumó al total que debe.')
-            window.setTimeout(() => setToast(null), 4000)
-          }}
-        />
+      {dialog === 'plan' && (
+        <EditPlan detail={detail} onClose={() => setDialog(null)} onSaved={async () => { setDialog(null); await saved('Plan de pago cambiado.') }} />
+      )}
+      {dialog === 'document' && (
+        <AddDocument contractId={detail.contract.id} onClose={() => setDialog(null)} onUploaded={load} />
       )}
     </Screen>
   )
 }
 
-interface AccessoryItem { id: number; code: string; name: string; kind: string; price_cents: number; needs_review: number; photos: string[] }
-
-/** Los tipos que se pueden agregar después de firmar: todo menos vestidos. */
-const ACCESSORY_KINDS: [string, string][] = [['', 'Todos'], ['mantilla', 'Mantillas'], ['tiara', 'Tiaras'], ['cinto', 'Cintos'], ['otros', 'Otros']]
-
-/**
- * Item 18: sólo accesorios después de firmado — ni sesión ni medidas hacen
- * falta. «Accesorio» es cualquier tipo que no sea vestido: el servidor los
- * entrega todos con `kind=accessories` y aquí se filtran por tipo.
- */
-function AddAccessory({ folio, total, onClose, onAdded }: { folio: string; total: number; onClose: () => void; onAdded: () => Promise<void> }) {
-  const [items, setItems] = useState<AccessoryItem[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [kind, setKind] = useState('')
-  const [q, setQ] = useState('')
-  const [confirming, setConfirming] = useState<AccessoryItem | null>(null)
-
-  useEffect(() => {
-    void get<{ items: AccessoryItem[] }>('/items?kind=accessories&status=available')
-      .then(({ data }) => setItems(data.items))
-      .catch((err: Error) => setError(err.message))
-  }, [])
-
-  const needle = q.trim().toLowerCase()
-  const shown = (items ?? []).filter((a) =>
-    (!kind || a.kind === kind) &&
-    (!needle || a.code.toLowerCase().includes(needle) || a.name.toLowerCase().includes(needle)))
-
+/** El plan de esta clienta, en cualquier momento. Los abonos ya hechos se quedan. */
+function EditPlan({ detail, onClose, onSaved }: { detail: Detail; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [draft, setDraft] = useState(() => planFrom(detail.installments, detail.contract.discount_cents))
+  const gross = detail.contract.total_cents + detail.contract.discount_cents
+  const plan = readPlan(draft, gross)
+  const belowPaid = plan.total_cents < detail.ledger.paid_cents
   return (
-    <Dialog title="Agregar accesorio" onCancel={onClose} closeLabel="Cerrar" big>
-      <p className="lede">Se suma al total del contrato como dinero que debe además de su plan.</p>
-      {error && <p className="err">{error}</p>}
-      {items === null && !error && <span className="spinner" aria-hidden="true" />}
-      {items !== null && items.length === 0 && <p className="muted">No hay accesorios disponibles en esta sucursal.</p>}
-      {items !== null && items.length > 0 && (
+    <Dialog
+      title="Plan de pago" onCancel={onClose} closeLabel="Cancelar" big
+      actions={
         <>
-          <div className="field">
-            <label htmlFor="acc-q">Buscar</label>
-            <input id="acc-q" type="text" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
-          </div>
-          <div className="row row--gap-bottom">
-            {ACCESSORY_KINDS.map(([value, label]) => {
-              const n = value ? items.filter((a) => a.kind === value).length : items.length
-              return (
-                <button key={value} type="button" className="chip chip--sm" aria-pressed={kind === value} onClick={() => setKind(value)}>
-                  {`${label} (${n})`}
-                </button>
-              )
-            })}
-          </div>
-          {shown.length === 0 && <p className="muted">Nada coincide con ese filtro.</p>}
+          <button type="button" className="btn-quiet" onClick={onClose}>Cancelar</button>
+          <ActionButton
+            disabled={plan.problem !== null || belowPaid} done="Guardado"
+            onAction={async () => {
+              await post(`/contracts/${encodeURIComponent(detail.contract.folio)}/plan`, { rows: plan.rows, discount_cents: plan.discount_cents })
+              await onSaved()
+            }}
+          >
+            Guardar el plan
+          </ActionButton>
         </>
-      )}
-      <div className="grid grid--tight">
-        {shown.map((a) => (
-          <div key={a.id} className="pick-card">
-            {a.photos[0] ? <img src={`/api/files/${a.photos[0]}`} alt="" className="art" /> : <GownArt seed={a.id} />}
-            <span className="meta meta--stack">
-              <span className="name">{a.name}</span>
-              <span className="brand">{a.code}</span>
-              <span className="price">{money(a.price_cents)}</span>
-              <button
-                type="button" className="btn-quiet"
-                disabled={a.price_cents <= 0 || a.needs_review === 1}
-                onClick={() => setConfirming(a)}
-              >
-                Agregar
-              </button>
-            </span>
-          </div>
-        ))}
-      </div>
+      }
+    >
+      <p className="lede">
+        Son todos los pagos del contrato, también los que ya hizo. Lo pagado ({money(detail.ledger.paid_cents)}) se acomoda
+        sobre el plan nuevo, del primer pago en adelante.
+      </p>
+      <PlanBuilder
+        gross={gross} draft={draft} onChange={setDraft}
+        weddingDate={detail.customer?.wedding_date ?? null} minDays={detail.store?.min_days_before_wedding ?? 0}
+      />
+      {belowPaid && <p className="state late">Ya pagó {money(detail.ledger.paid_cents)}: el total no puede quedar debajo de eso.</p>}
+    </Dialog>
+  )
+}
 
-      {confirming && (
-        <Dialog
-          title="Agregar accesorio"
-          onCancel={() => setConfirming(null)}
-          closeLabel="Cancelar"
-          narrow
-          actions={
-            <>
-              <button type="button" className="btn-quiet" onClick={() => setConfirming(null)}>Cancelar</button>
-              <ActionButton
-                done="Agregado"
-                onAction={async () => {
-                  await post(`/contracts/${encodeURIComponent(folio)}/accessories`, { item_id: confirming.id })
-                  setConfirming(null)
-                  await onAdded()
-                }}
-              >
-                Agregar
-              </ActionButton>
-            </>
-          }
-        >
-          <p>
-            ¿Agregar <b>{confirming.name} ({confirming.code})</b> por <b className="mono">{money(confirming.price_cents)}</b>? El total del
-            contrato pasa de <b className="mono">{money(total)}</b> a <b className="mono">{money(total + confirming.price_cents)}</b>.
-          </p>
-        </Dialog>
+/** Cualquier documento, con el nombre que haga falta y las fotos que lleve. */
+function AddDocument({ contractId, onClose, onUploaded }: { contractId: number; onClose: () => void; onUploaded: () => Promise<void> }) {
+  const [name, setName] = useState('')
+  const [count, setCount] = useState(0)
+  return (
+    <Dialog
+      title="Agregar documento" onCancel={onClose} closeLabel="Cerrar" narrow
+      actions={count > 0 ? <button type="button" className="btn-main" onClick={onClose}>Terminar</button> : undefined}
+    >
+      <Field label="Nombre del documento" hint="Por ejemplo: INE, guía de envío, segunda prueba.">
+        {(id) => <input id={id} type="text" autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />}
+      </Field>
+      {name.trim() !== '' && (
+        <PhotoCapture
+          key={count} kind="adjustments" name={name.trim()} contractId={contractId} hideIdleLabel
+          label={count === 0 ? 'Agregar foto' : 'Agregar otra foto'}
+          onUploaded={async () => { setCount((n) => n + 1); await onUploaded() }}
+        />
       )}
+      {count > 0 && <p className="state">{count === 1 ? '1 foto guardada.' : `${count} fotos guardadas.`}</p>}
     </Dialog>
   )
 }
@@ -721,14 +749,25 @@ function AddAccessory({ folio, total, onClose, onAdded }: { folio: string; total
  * nombre del documento una segunda vez (antes «Pendiente · Ajustes de
  * medidas» iba seguido de «Ajustes de medidas» otra vez, renglón por medio).
  */
-function DocCard({ label, doc, kind, contractId, onUploaded, note }: {
+function DocCard({ label, doc, kind, contractId, onUploaded, note, onRemove }: {
   label: string
   doc?: { id: string; created_at: string }
   kind?: PhotoKind
   contractId?: number
   onUploaded?: (fileId: string) => void | Promise<void>
   note?: string
+  onRemove?: () => Promise<void>
 }) {
+  if (doc && onRemove) {
+    return (
+      <div className="doc-card doc-card--done">
+        <span className="doc-card__status">Completado</span>
+        <a className="doc-card__name" href={`/api/files/${doc.id}`} target="_blank" rel="noopener noreferrer">{label}</a>
+        <span className="doc-card__date">{dateMX(doc.created_at.slice(0, 10))}</span>
+        <ActionButton className="btn-link btn-link--small" confirm={`¿Quitar «${label}»? La foto se borra.`} onAction={onRemove}>Quitar</ActionButton>
+      </div>
+    )
+  }
   if (doc) {
     return (
       <a className="doc-card doc-card--done" href={`/api/files/${doc.id}`} target="_blank" rel="noopener noreferrer">
@@ -751,7 +790,8 @@ function DocCard({ label, doc, kind, contractId, onUploaded, note }: {
 
 // ─────────────────────────────────────── la clienta sin venta todavía ──
 interface ClientDetailData {
-  customer: { id: number; name: string; apellido: string; phone: string; wedding_date: string | null; created_at: string }
+  customer: { id: number; name: string; apellido: string; phone: string; wedding_date: string | null; status_id: number | null; created_at: string }
+  statuses: ClientStatusOption[]
   session: {
     id: number; stage: string; opened_at: string; closed_at: string | null; closed_at_stage: string | null
     outcome: string | null; reason: string | null; note: string | null; contract_id: number | null
@@ -770,11 +810,16 @@ function ClientDetail({ customerId, onBack }: { customerId: number; onBack: () =
   const [data, setData] = useState<ClientDetailData | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    void get<ClientDetailData>(`/clients/${customerId}`)
-      .then(({ data }) => setData(data))
-      .catch((err: Error) => setError(err.message))
+  const [editing, setEditing] = useState(false)
+
+  const load = useCallback(async () => {
+    try {
+      setData((await get<ClientDetailData>(`/clients/${customerId}`)).data)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar la ficha.')
+    }
   }, [customerId])
+  useEffect(() => { void load() }, [load])
 
   if (error) return <Screen title="Clientes" onBack={onBack} backLabel="Regresar a la búsqueda"><div className="wrap"><p className="err">{error}</p></div></Screen>
   if (!data) return <Screen title="Clientes" onBack={onBack} backLabel="Regresar a la búsqueda" center><span className="spinner" aria-hidden="true" /></Screen>
@@ -802,7 +847,17 @@ function ClientDetail({ customerId, onBack }: { customerId: number; onBack: () =
     <Screen title={bride || 'Sin nombre'} onBack={onBack} backLabel="Regresar a la búsqueda" onClose={() => navigate('/')} closeLabel="Ir al inicio">
       <div className="wrap">
         <div className="panel">
-          <p className="muted" style={{ margin: 0 }}>{infoParts.join(' · ')}</p>
+          <div className="client-info">
+            <p className="muted" style={{ margin: 0 }}>{infoParts.join(' · ')}</p>
+            <button type="button" className="btn-link btn-link--small" onClick={() => setEditing(true)}>Editar datos</button>
+          </div>
+          <div className="client-info client-info--status">
+            <span className="muted">Estado</span>
+            <StatusSelect
+              key={`${customer.id}:${customer.status_id}`}
+              customerId={customer.id} value={customer.status_id} statuses={data.statuses} onChanged={() => void load()}
+            />
+          </div>
         </div>
 
         <div className="panel">
@@ -854,6 +909,7 @@ function ClientDetail({ customerId, onBack }: { customerId: number; onBack: () =
 
         <PointsPanel customerId={customerId} showFeed />
       </div>
+      {editing && <EditCustomer customer={customer} onClose={() => setEditing(false)} onSaved={async () => { setEditing(false); await load() }} />}
     </Screen>
   )
 }

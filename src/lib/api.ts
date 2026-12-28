@@ -147,11 +147,12 @@ export const put = <T>(path: string, body?: unknown) => write<T>(path, 'PUT', bo
 export const del = <T>(path: string) => write<T>(path, 'DELETE')
 
 /** Sube una foto ya comprimida en la tableta. */
-export async function upload(blob: Blob, kind: string, extra: { contract_id?: number; width?: number; height?: number } = {}): Promise<{ id: string }> {
+export async function upload(blob: Blob, kind: string, extra: { contract_id?: number; label?: string; width?: number; height?: number } = {}): Promise<{ id: string }> {
   const form = new FormData()
   form.set('file', blob, `foto.${blob.type === 'image/webp' ? 'webp' : 'jpg'}`)
   form.set('kind', kind)
   if (extra.contract_id) form.set('contract_id', String(extra.contract_id))
+  if (extra.label) form.set('label', extra.label)
   if (extra.width) form.set('width', String(extra.width))
   if (extra.height) form.set('height', String(extra.height))
   return write<{ id: string }>('/uploads', 'POST', form)

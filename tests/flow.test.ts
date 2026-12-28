@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import { PLAN_40_30_30 } from './helpers/contract'
 import { Kiosk } from './helpers/client'
 
 /**
@@ -110,10 +111,10 @@ describe('elegir el vestido', () => {
     expect(items.filter((i) => i.held_by_me).map((i) => i.id)).toEqual([uniqueDress.id])
   })
 
-  it('la otra tableta ya no puede elegirlo', async () => {
-    const refusal = await tabletB.refusal(`/api/sessions/${sessionB}/select`, { item_id: uniqueDress.id, pin: '1111' })
-    expect(refusal.status).toBe(409)
-    expect(refusal.error).toMatch(/otra clienta/)
+  it('la otra tableta lo ve avisado, pero también puede venderlo', async () => {
+    const row = (await kioskItems(tabletB, sessionB)).find((i) => i.id === uniqueDress.id)
+    expect(row?.held_by_other).toBe(true)
+    await tabletB.post(`/api/sessions/${sessionB}/favorites`, { item_id: uniqueDress.id })
   })
 })
 
@@ -159,15 +160,10 @@ describe('datos, hoja de medidas y plan', () => {
     expect(print.item?.name).toBe(uniqueDress.name)
   })
 
-  it('ofrece sólo los planes que caben y arma el calendario', async () => {
-    const quote = await tabletA.post<{ list_total_cents: number; offers: { plan: { id: number; name: string }; schedule: Coverage[] }[] }>(
-      `/api/sessions/${sessionA}/quote`, {})
-    expect(quote.list_total_cents).toBe(uniqueDress.price_cents)
-    const tres = quote.offers.find((o) => o.plan.name === '40/30/30')
-    expect(tres).toBeDefined()
-
+  it('arma el plan con ella y queda el calendario', async () => {
     const terms = await tabletA.post<{ total_cents: number; schedule: { seq: number; amount_cents: number; due_type: string }[] }>(
-      `/api/sessions/${sessionA}/terms`, { plan_id: tres?.plan.id })
+      `/api/sessions/${sessionA}/terms`, { rows: PLAN_40_30_30 })
+    expect(terms.total_cents).toBe(uniqueDress.price_cents)
     expect(terms.schedule).toHaveLength(3)
     expect(terms.schedule.reduce((a, r) => a + r.amount_cents, 0)).toBe(terms.total_cents)
     anticipoCents = terms.schedule[0]?.amount_cents ?? 0
@@ -182,18 +178,20 @@ describe('firmar', () => {
     expect(refusal.error).toBe('Falta la foto del contrato firmado. Tómala antes de activar el contrato.')
   })
 
-  it('con las dos fotos deja el contrato activo y el vestido apartado', async () => {
+  it('con la foto deja el contrato activo y descuenta una pieza; el vestido sigue a la venta', async () => {
+    const before = (await tabletA.get<{ item: { quantity: number } }>(`/api/items/${uniqueDress.id}`)).item.quantity
     await tabletA.upload('contract', contractId)
     const signed = await tabletA.post<{ status: string }>(`/api/sessions/${sessionA}/sign`)
     expect(signed.status).toBe('active')
 
-    const detail = await tabletA.get<{ item: { status: string } }>(`/api/items/${uniqueDress.id}`)
-    expect(detail.item.status).toBe('reserved')
+    const detail = await tabletA.get<{ item: { status: string; quantity: number } }>(`/api/items/${uniqueDress.id}`)
+    expect(detail.item.status).toBe('available')
+    expect(detail.item.quantity).toBe(before - 1)
   })
 
-  it('desaparece del kiosko de la otra tableta', async () => {
+  it('sigue en el kiosko de la otra tableta', async () => {
     const items = await kioskItems(tabletB, sessionB)
-    expect(items.some((i) => i.id === uniqueDress.id)).toBe(false)
+    expect(items.some((i) => i.id === uniqueDress.id)).toBe(true)
   })
 })
 
@@ -308,13 +306,13 @@ describe('la dueña ve todo lo que quedó', () => {
     const detail = await owner.get<{
       contract: { status: string; folio: string }
       payments: unknown[]; documents: { kind: string }[]; ledger: Ledger
-      item: { status: string; code: string }
+      item: { code: string }
     }>(`/api/contracts/${folio}`)
 
     expect(detail.contract.status).toBe('active')
     expect(detail.payments).toHaveLength(1)
     expect(detail.documents.map((d) => d.kind).sort()).toEqual(['contract', 'measurement_sheet', 'receipt'])
-    expect(detail.item.status).toBe('reserved')
+    expect(detail.item.code).toBe(uniqueDress.code)
     expect(detail.ledger.balance_cents).toBeGreaterThan(0)
   })
 
@@ -339,17 +337,20 @@ describe('la dueña ve todo lo que quedó', () => {
   })
 
   it('el vestido no puede entregarse mientras no esté listo', async () => {
-    const refusal = await owner.refusal(`/api/items/${uniqueDress.id}/deliver`)
+    const refusal = await owner.refusal(`/api/contracts/${folio}/progress`, { action: 'deliver' })
     expect(refusal.status).toBe(409)
-    expect(refusal.error).toMatch(/No se puede pasar/)
   })
 })
 
-describe('accesorio agregado después de firmado', () => {
-  it('no se puede agregar un vestido, sólo accesorios', async () => {
-    const refusal = await tabletA.refusal(`/api/contracts/${folio}/accessories`, { item_id: uniqueDress.id })
-    expect(refusal.status).toBe(400)
-    expect(refusal.error).toMatch(/[Ss]ólo se pueden agregar accesorios/)
+describe('artículo agregado después de firmado', () => {
+  it('también se puede agregar otro vestido, y quitarlo', async () => {
+    type D = { lines: { id: number; item_id: number | null; line_kind: string }[]; contract: { total_cents: number } }
+    const before = await owner.get<D>(`/api/contracts/${folio}`)
+    const added = await tabletA.post<D>(`/api/contracts/${folio}/lines`, { kind: 'item', item_id: madeToOrder.id })
+    expect(added.contract.total_cents).toBe(before.contract.total_cents + madeToOrder.price_cents)
+    const line = added.lines.find((l) => l.item_id === madeToOrder.id) as { id: number }
+    const removed = await tabletA.post<D>(`/api/contracts/${folio}/lines/${line.id}/remove`)
+    expect(removed.contract.total_cents).toBe(before.contract.total_cents)
   })
 
   it('se suma al total y queda marcado con cuándo se agregó', async () => {
@@ -358,14 +359,14 @@ describe('accesorio agregado después de firmado', () => {
     expect(accessory).toBeDefined()
 
     const before = await owner.get<{ contract: { total_cents: number } }>(`/api/contracts/${folio}`)
-    const added = await tabletA.post<{ ok: boolean; total_cents: number }>(`/api/contracts/${folio}/accessories`, { item_id: accessory.id })
-    expect(added.total_cents).toBe(before.contract.total_cents + accessory.price_cents)
+    const added = await tabletA.post<{ contract: { total_cents: number } }>(`/api/contracts/${folio}/lines`, { kind: 'item', item_id: accessory.id })
+    expect(added.contract.total_cents).toBe(before.contract.total_cents + accessory.price_cents)
 
     const after = await owner.get<{
       contract: { total_cents: number }
       lines: { description: string; price_cents: number; line_kind: string; added_at: string | null }[]
     }>(`/api/contracts/${folio}`)
-    expect(after.contract.total_cents).toBe(added.total_cents)
+    expect(after.contract.total_cents).toBe(added.contract.total_cents)
     const line = after.lines.find((l) => l.description.includes(accessory.code))
     expect(line).toBeDefined()
     expect(line?.line_kind).toBe('accessory')
@@ -382,7 +383,7 @@ describe('accesorio agregado después de firmado', () => {
   })
 
   it('un folio que no existe se rechaza en vez de crear nada', async () => {
-    const refusal = await owner.refusal('/api/contracts/MTY-00000/accessories', { item_id: 1 })
+    const refusal = await owner.refusal('/api/contracts/MTY-00000/lines', { kind: 'item', item_id: 1 })
     expect(refusal.status).toBe(404)
   })
 })
@@ -433,10 +434,9 @@ describe('sesión perdida: las hojas y el folio', () => {
     expect(dead.customer.phone).toBe('8187654321')
   })
 
-  it('un contrato cancelado no admite accesorios agregados', async () => {
-    const refusal = await owner.refusal(`/api/contracts/${lostFolio}/accessories`, { item_id: 1 })
+  it('a un contrato cancelado no se le agrega nada', async () => {
+    const refusal = await owner.refusal(`/api/contracts/${lostFolio}/lines`, { kind: 'item', item_id: 1 })
     expect(refusal.status).toBe(409)
-    expect(refusal.error).toMatch(/ya firmado/)
   })
 
   it('el folio del contrato cancelado nunca se reutiliza', async () => {

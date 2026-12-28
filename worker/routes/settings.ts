@@ -23,10 +23,9 @@ app.get('/', async (c) => {
   const s = c.get('session')
   const store = await one(c.env.DB, `SELECT * FROM stores WHERE id = ?`, s.store)
   const users = await all(c.env.DB, `SELECT id, name, role, active FROM users WHERE store_id = ? ORDER BY role, name`, s.store)
-  const plans = await all(c.env.DB, `SELECT * FROM plans WHERE store_id = ? ORDER BY sort, id`, s.store)
   const commissions = await all(c.env.DB, `SELECT * FROM commission_rules WHERE store_id = ? ORDER BY priority, id`, s.store)
   const categories = await all(c.env.DB, `SELECT * FROM expense_categories WHERE store_id = ? ORDER BY sort, name`, s.store)
-  return c.json({ store, users, plans, commissions, categories, retention_floors: RETENTION_FLOORS })
+  return c.json({ store, users, commissions, categories, retention_floors: RETENTION_FLOORS })
 })
 
 const NUMERIC = [
@@ -88,10 +87,10 @@ app.post('/template/preview', async (c) => {
     preview: renderTemplate(String(body.template ?? ''), {
       bride_name: 'María Fernanda', apellido: 'González', phone: '81 1234 5678',
       wedding_date: '2026-11-14', dress: 'Madelyn', code: 'p139', color: 'Ivory',
-      total_cents: 1850000, anticipo_cents: 925000, plan_name: 'Mitad y mitad',
+      total_cents: 1850000, anticipo_cents: 925000, plan_name: '2 pagos',
       schedule: [
-        { seq: 1, due_type: 'fixed', due_date: '2026-09-10', amount_cents: 925000 },
-        { seq: 2, due_type: 'on_pickup', due_date: null, amount_cents: 925000 },
+        { seq: 1, due_type: 'fixed', due_date: '2026-09-10', amount_cents: 925000, pct: 50 },
+        { seq: 2, due_type: 'on_pickup', due_date: null, amount_cents: 925000, pct: 50 },
       ],
       accessories: [{ description: 'Mantilla larga (mantilla 039)', price_cents: 90000 }],
       store: store?.name ?? '', address: store?.address ?? '', folio: 'MTY-00042', date: '2026-09-10',
@@ -119,7 +118,7 @@ app.patch('/users/:id{[0-9]+}/pin', async (c) => {
 })
 
 /** Alta y baja de renglones de configuración, todo auditado. */
-function crud(resource: 'plans' | 'commission_rules' | 'expense_categories', columns: readonly string[]) {
+function crud(resource: 'commission_rules' | 'expense_categories', columns: readonly string[]) {
   app.post(`/${resource}`, async (c) => {
     const s = c.get('session')
     const body = await readJson<Record<string, unknown>>(c)
@@ -152,7 +151,6 @@ function crud(resource: 'plans' | 'commission_rules' | 'expense_categories', col
   })
 }
 
-crud('plans', ['name', 'splits', 'min_price_cents', 'max_price_cents', 'max_months', 'discount_pct', 'active', 'sort'])
 crud('commission_rules', ['priority', 'min_price_cents', 'max_price_cents', 'sold_at_or_above_list', 'rate_pct', 'basis', 'period', 'active'])
 crud('expense_categories', ['name', 'sort', 'active'])
 

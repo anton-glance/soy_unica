@@ -3,9 +3,7 @@ import { Kiosk } from './helpers/client'
 import { signedContract } from './helpers/contract'
 
 /**
- * «Agregar accesorio» en la ficha de la clienta. Desde que `accessory` dejó de
- * ser un tipo (0011) el diálogo pedía `kind=accessory` y siempre salía vacío.
- * Ahora pide `kind=accessories`: todo lo que no es vestido.
+ * Agregar y quitar artículos del inventario en la ficha de la clienta.
  */
 
 const tablet = new Kiosk()
@@ -35,22 +33,22 @@ describe('accesorios después de firmar', () => {
     const acc = items.find((i) => i.price_cents > 0 && !i.needs_review && (i.quantity === null || i.quantity > 0))
     expect(acc).toBeDefined()
 
-    await tablet.post(`/api/contracts/${folio}/accessories`, { item_id: acc?.id })
+    await tablet.post(`/api/contracts/${folio}/lines`, { kind: 'item', item_id: acc?.id })
     const after = await tablet.get<{ ledger: { total_cents: number; coverage: { amount_cents: number }[] } }>(`/api/contracts/${folio}`)
     expect(after.ledger.total_cents).toBe(before.ledger.total_cents + (acc?.price_cents ?? 0))
     // El calendario sigue sumando el total: lo agregado cae en la última parcialidad.
     expect(after.ledger.coverage.reduce((a, r) => a + r.amount_cents, 0)).toBe(after.ledger.total_cents)
 
-    // Quitarlo deja todo como estaba: total, plan y existencias.
+    // Quitarlo regresa el total y el plan. La existencia no: ésa se corrige a mano.
     const stockBefore = (await tablet.get<{ item: { quantity: number | null } }>(`/api/items/${acc?.id}`)).item.quantity
     const withLine = await tablet.get<{ lines: { id: number; line_kind: string; item_id: number | null }[] }>(`/api/contracts/${folio}`)
     const line = withLine.lines.find((l) => l.line_kind === 'accessory' && l.item_id === acc?.id) as { id: number }
-    await tablet.post(`/api/contracts/${folio}/accessories/${line.id}/remove`)
+    await tablet.post(`/api/contracts/${folio}/lines/${line.id}/remove`)
     const removed = await tablet.get<{ ledger: { total_cents: number; coverage: { amount_cents: number }[] }; timeline: { kind: string }[] }>(`/api/contracts/${folio}`)
     expect(removed.ledger.total_cents).toBe(before.ledger.total_cents)
     expect(removed.ledger.coverage.reduce((a, r) => a + r.amount_cents, 0)).toBe(before.ledger.total_cents)
     const stockAfter = (await tablet.get<{ item: { quantity: number | null } }>(`/api/items/${acc?.id}`)).item.quantity
-    if (stockBefore !== null) expect(stockAfter).toBe(stockBefore + 1)
+    expect(stockAfter).toBe(stockBefore)
     expect(removed.timeline.map((e) => e.kind)).toEqual(expect.arrayContaining(['accessory_add', 'accessory_remove']))
   })
 
@@ -58,7 +56,7 @@ describe('accesorios después de firmar', () => {
     const { folio } = await signedContract(tablet, { name: 'Sin', apellido: 'Quitar', phone: '8110001202' })
     const d = await tablet.get<{ lines: { id: number; line_kind: string }[] }>(`/api/contracts/${folio}`)
     const dress = d.lines.find((l) => l.line_kind === 'dress') as { id: number }
-    expect((await tablet.refusal(`/api/contracts/${folio}/accessories/${dress.id}/remove`)).status).toBe(400)
+    expect((await tablet.refusal(`/api/contracts/${folio}/lines/${dress.id}/remove`)).status).toBe(400)
   })
 })
 

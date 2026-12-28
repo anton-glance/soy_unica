@@ -30,6 +30,8 @@ export interface ExportFile {
   mime: string
   bytes: number
   created_at: string
+  /** El nombre propio de un documento, o qué ajuste del vestido muestra. */
+  label: string | null
   contract_id: number | null
   folio: string | null
   customer_name: string | null
@@ -108,7 +110,7 @@ export function filePathInStore(f: ExportFile): string {
     if (f.kind === 'receipt' && f.payment_id !== null) {
       return `${folder}/${safeName(`Pago ${day(f.paid_at)} - pago ID ${f.payment_id}`)} ${tag}.${ext}`
     }
-    return `${folder}/${safeName(`${DOC_NAME[f.kind] ?? f.kind} ${day(f.created_at)}`)} ${tag}.${ext}`
+    return `${folder}/${safeName(`${f.label ?? DOC_NAME[f.kind] ?? f.kind} ${day(f.created_at)}`)} ${tag}.${ext}`
   }
   // Subida pero nunca amarrada a nada (se tomó la foto y no se guardó el
   // registro): se conserva igual, aparte.
@@ -131,7 +133,7 @@ export function exportFileSql(where: string, tail = ''): string {
 
 const EXPORT_FILE_SELECT = `
   SELECT f.id, f.store_id, f.kind, f.mime, f.bytes, f.created_at,
-         f.contract_id, ct.folio,
+         IFNULL(f.label, li.description) AS label, f.contract_id, ct.folio,
          TRIM(IFNULL(cu.name, '') || ' ' || IFNULL(cu.apellido, '')) AS customer_name,
          ip.item_id, it.code AS item_code, it.name AS item_name, ip.sort AS photo_sort,
          pf.payment_id, p.paid_at,
@@ -139,6 +141,8 @@ const EXPORT_FILE_SELECT = `
     FROM files f
     LEFT JOIN contracts ct ON ct.id = f.contract_id
     LEFT JOIN customers cu ON cu.id = ct.customer_id
+    LEFT JOIN contract_item_files cf ON cf.file_id = f.id
+    LEFT JOIN contract_items li ON li.id = cf.contract_item_id
     LEFT JOIN item_photos ip ON ip.file_id = f.id
     LEFT JOIN items it ON it.id = ip.item_id
     LEFT JOIN payment_files pf ON pf.file_id = f.id

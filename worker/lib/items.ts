@@ -1,32 +1,19 @@
 /**
- * Tabla de transiciones del inventario. No existe un PATCH genérico de estado:
- * cada cambio pasa por un endpoint con nombre que valida el estado de origen.
+ * El estado de un artículo sólo dice si se ofrece o no. Venderlo no lo cambia:
+ * cualquier artículo se puede volver a vender, y la costura, el aviso y la
+ * entrega son de cada contrato (ver `nextProgress`).
  */
-
-export type ItemStatus =
-  | 'available' | 'watching' | 'reserved' | 'tailoring'
-  | 'tailored' | 'ready' | 'sold' | 'retired'
-
-export type ItemAction =
-  | 'hold' | 'release' | 'reserve'
-  | 'tailoring/start' | 'tailoring/done' | 'deliver'
-  | 'retire' | 'unretire'
+export type ItemStatus = 'available' | 'watching' | 'retired'
+export type ItemAction = 'hold' | 'release' | 'retire' | 'unretire'
 
 export interface ItemLike {
   status: ItemStatus
   acquisition: 'unidad' | 'pedido'
-  tailoring_done_at: string | null
-  held_by_session: number | null
 }
 
 export const TRANSITIONS: Record<ItemAction, { from: ItemStatus[]; to: ItemStatus }> = {
   hold: { from: ['available'], to: 'watching' },
   release: { from: ['watching'], to: 'available' },
-  reserve: { from: ['watching'], to: 'reserved' },
-  'tailoring/start': { from: ['reserved'], to: 'tailoring' },
-  'tailoring/done': { from: ['tailoring'], to: 'tailored' },
-  // `sold` sólo se alcanza desde `ready`, y sólo por la entrega.
-  deliver: { from: ['ready'], to: 'sold' },
   retire: { from: ['available'], to: 'retired' },
   unretire: { from: ['retired'], to: 'available' },
 }
@@ -35,10 +22,7 @@ export type TransitionResult =
   | { ok: true; to: ItemStatus }
   | { ok: false; message: string }
 
-/**
- * Los modelos por pedido se mandan a hacer: nunca se apartan y nunca cambian
- * de estado, para que dos novias puedan encargar el mismo.
- */
+/** Los modelos por pedido nunca se apartan: dos novias pueden encargar el mismo. */
 export function canTransition(item: ItemLike, action: ItemAction): TransitionResult {
   if (item.acquisition === 'pedido') {
     return { ok: false, message: 'Los modelos por pedido no se apartan ni cambian de estado.' }
@@ -53,26 +37,39 @@ export function canTransition(item: ItemLike, action: ItemAction): TransitionRes
   return { ok: true, to: rule.to }
 }
 
-/**
- * `ready` es derivado, nunca se pone a mano: la costura terminó y el saldo
- * quedó en cero. Si vuelve a haber saldo (por una cancelación de pago), el
- * vestido regresa a `tailored`.
- */
-export function deriveStatus(item: ItemLike, balanceCents: number): ItemStatus {
-  if (item.status !== 'tailored' && item.status !== 'ready') return item.status
-  return item.tailoring_done_at !== null && balanceCents === 0 ? 'ready' : 'tailored'
-}
-
-/** Las etiquetas del prototipo aprobado; son las mismas que ve la tienda. */
 export const STATUS_ES: Record<ItemStatus, string> = {
   available: 'Disponible',
   watching: 'Viendo ahora',
-  reserved: 'Reservado',
-  tailoring: 'En costura',
-  tailored: 'Costura lista',
-  ready: 'Listo para entrega',
-  sold: 'Vendido',
   retired: 'Retirado',
+}
+
+// ───────────────────────────────── el avance del vestido, por contrato ──
+export interface Progress {
+  tailoring_started_at: string | null
+  tailoring_done_at: string | null
+  ready_notified_at: string | null
+  delivered_at: string | null
+}
+
+export const PROGRESS_STEPS = [
+  { action: 'tailoring/start', column: 'tailoring_started_at', label: 'Entró a costura' },
+  { action: 'tailoring/done', column: 'tailoring_done_at', label: 'Terminó la costura' },
+  { action: 'notify-ready', column: 'ready_notified_at', label: 'Se le avisó a la clienta' },
+  { action: 'deliver', column: 'delivered_at', label: 'Se entregó' },
+] as const satisfies readonly { action: string; column: keyof Progress; label: string }[]
+
+export type ProgressAction = (typeof PROGRESS_STEPS)[number]['action']
+
+/** Por qué no se puede dar este paso todavía, o null si sí se puede. */
+export function progressProblem(p: Progress, action: ProgressAction, balanceCents: number): string | null {
+  const step = PROGRESS_STEPS.find((s) => s.action === action)
+  if (step && p[step.column]) return `Ya está registrado: «${step.label}».`
+  if (action === 'tailoring/done' && !p.tailoring_started_at) return 'Primero registra que entró a costura.'
+  if (action === 'notify-ready' || action === 'deliver') {
+    if (!p.tailoring_done_at) return 'Todavía no está listo: falta terminar la costura.'
+    if (balanceCents > 0) return 'Todavía no está listo: falta liquidar el saldo.'
+  }
+  return null
 }
 
 /**
@@ -107,9 +104,10 @@ export const NO_CODE_PREFIX = 's/n-'
  *
  * Mandatory: price, code, model name, quantity, a photo — and the brand, but
  * only on a dress. Cost, size, cut, colour and notes are never gaps. An item
- * with no stock left (quantity 0) is never flagged at all: «No disponible» is
- * the only thing that matters about it, whatever else it is missing. A blank
- * quantity (null) IS a gap: it means nobody has counted it yet.
+ * with no stock left (quantity 0, or below it after selling more than there
+ * were) is never flagged at all: «No disponible» is the only thing that matters
+ * about it. A blank quantity (null) IS a gap: nobody has counted it yet. None
+ * of this blocks a sale; it is only a reminder.
  */
 export function reviewFields(item: {
   code?: string | null
@@ -120,9 +118,9 @@ export function reviewFields(item: {
   quantity?: number | null
   has_photo?: boolean
 }): string[] {
-  if (item.quantity === 0) return []
+  if (typeof item.quantity === 'number' && item.quantity <= 0) return []
   const missing: string[] = []
-  // Price first: it is the one that blocks a sale.
+  // Price first: without it the contract would come out at zero.
   if (!item.price_cents || item.price_cents <= 0) missing.push('price')
   const code = String(item.code ?? '').trim()
   if (!code || code.startsWith(NO_CODE_PREFIX)) missing.push('code')
