@@ -14,6 +14,8 @@ import { Screen } from '../components/Screen'
 import { Dialog } from '../components/Dialog'
 import { PhotoSet, type Shot } from '../components/PhotoSet'
 import { PhotoGallery } from '../components/PhotoGallery'
+import { ScrollTable } from '../components/ScrollTable'
+import { DateInput } from '../components/DateInput'
 
 type ItemKind = 'dress' | 'mantilla' | 'tiara' | 'cinto' | 'otros'
 
@@ -146,7 +148,7 @@ export function Inventory() {
       title="Inventario"
       onBack={() => navigate('/')}
       backLabel="Regresar al inicio"
-      right={<button type="button" className="btn-main" onClick={() => setAdding(true)}>Agregar al inventario</button>}
+      right={<button type="button" className="btn-main" onClick={() => setAdding(true)}>Agregar<span className="wide-only"> al inventario</span></button>}
     >
       <div className="wrap">
         {stale && <p className="pill pill--brass" style={{ marginBottom: 'var(--space-8)' }}>Sin conexión: esto es lo último que se alcanzó a guardar en la tableta.</p>}
@@ -200,7 +202,7 @@ export function Inventory() {
           {filtered && <button type="button" className="btn-link btn-link--small" onClick={clear}>Quitar filtros</button>}
         </p>
 
-        <div>
+        <ScrollTable>
           <table className="tbl tbl--items">
             <thead>
               <tr>
@@ -259,7 +261,7 @@ export function Inventory() {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       </div>
 
       {toast && <div className="toast">{toast}</div>}
@@ -437,7 +439,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
                       {(Object.keys(KIND_LABEL) as ItemKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
                     </select>
                   )}</Field>
-                  <Field label="Fecha de ingreso">{(id) => <input id={id} type="date" value={form.intake_date} onChange={set('intake_date')} />}</Field>
+                  <Field label="Fecha de ingreso">{(id) => <DateInput id={id} value={form.intake_date} onChange={set('intake_date')} />}</Field>
                 </div>
                 <Field label="Notas">
                   {(id) => <textarea id={id} value={form.notes} onChange={set('notes')} />}

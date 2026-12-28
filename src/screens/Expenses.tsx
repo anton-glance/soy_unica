@@ -9,6 +9,7 @@ import { Field } from '../components/Field'
 import { Screen } from '../components/Screen'
 import { RowDelete } from '../components/RowDelete'
 import { useSession } from '../lib/session'
+import { DateInput } from '../components/DateInput'
 
 interface Expense {
   id: number; spent_at: string; category: string; amount_cents: number
@@ -67,7 +68,7 @@ export function Expenses() {
 
           <div className="two">
             <Field label="Monto">{(id) => <input id={id} type="text" inputMode="decimal" className="money" value={amount} onChange={(e) => setAmount(e.target.value)} />}</Field>
-            <Field label="Fecha">{(id) => <input id={id} type="date" value={spentAt} onChange={(e) => setSpentAt(e.target.value)} />}</Field>
+            <Field label="Fecha">{(id) => <DateInput id={id} value={spentAt} onChange={(e) => setSpentAt(e.target.value)} />}</Field>
           </div>
 
           <fieldset className="field" style={{ border: 0, padding: 0 }}>

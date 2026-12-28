@@ -1,4 +1,5 @@
 import { money, parseMoney } from '../lib/format'
+import { DateInput } from './DateInput'
 import { todayLocal } from '../lib/period'
 import { addMonths, daysBetween } from '../../shared/dates'
 import { MAX_PLAN_ROWS, planAmounts, sortPlan, type PlanRow } from '../../shared/plan'
@@ -11,18 +12,18 @@ interface DraftRow {
   pickup: boolean
   date: string
 }
-export interface PlanDraft { rows: DraftRow[]; discount: string }
+export interface PlanDraft { rows: DraftRow[] }
 
 let nextKey = 1
 const row = (over: Partial<DraftRow> = {}): DraftRow => ({ key: nextKey++, unit: '$', value: '', pickup: false, date: '', ...over })
 const plain = (cents: number) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2))
 
 /** Un plan nuevo empieza con un solo pago, con la fecha de hoy. */
-export const emptyPlan = (): PlanDraft => ({ rows: [row({ unit: '%', date: todayLocal() })], discount: '' })
+export const emptyPlan = (): PlanDraft => ({ rows: [row({ unit: '%', date: todayLocal() })] })
 
 /** El plan guardado, listo para cambiarse. */
-export function planFrom(saved: readonly PlanRow[], discountCents: number): PlanDraft {
-  if (saved.length === 0 && discountCents === 0) return emptyPlan()
+export function planFrom(saved: readonly PlanRow[]): PlanDraft {
+  if (saved.length === 0) return emptyPlan()
   return {
     rows: saved.map((r) => row({
       unit: r.pct !== null ? '%' : '$',
@@ -30,18 +31,15 @@ export function planFrom(saved: readonly PlanRow[], discountCents: number): Plan
       pickup: r.due_type === 'on_pickup',
       date: r.due_date ?? '',
     })),
-    discount: discountCents > 0 ? plain(discountCents) : '',
   }
 }
 
 const numberOf = (r: DraftRow) => (r.unit === '%' ? Number(r.value.replace(',', '.')) || 0 : (parseMoney(r.value) ?? 0))
 
 /** Lo tecleado convertido en plan, cuánto falta por repartir y qué lo detiene. */
-export function readPlan(draft: PlanDraft, grossCents: number): {
-  rows: PlanRow[]; amounts: number[]; left_cents: number; total_cents: number; discount_cents: number; problem: string | null
+export function readPlan(draft: PlanDraft, total: number): {
+  rows: PlanRow[]; amounts: number[]; left_cents: number; problem: string | null
 } {
-  const discount = parseMoney(draft.discount) ?? 0
-  const total = grossCents - discount
   const rows = draft.rows.map((r): PlanRow => ({
     pct: r.unit === '%' ? numberOf(r) : null,
     amount_cents: r.unit === '$' ? numberOf(r) : 0,
@@ -50,15 +48,14 @@ export function readPlan(draft: PlanDraft, grossCents: number): {
   }))
   const { amounts, left_cents } = planAmounts(rows, total)
   const problem =
-    total < 0 ? 'El descuento no puede ser mayor que el total.'
-    : rows.some((r) => r.pct !== null && r.pct > 100) ? 'Un porcentaje no puede pasar de 100.'
+    rows.some((r) => r.pct !== null && r.pct > 100) ? 'Un porcentaje no puede pasar de 100.'
     : rows.length === 0 && total > 0 ? 'Agrega al menos un pago.'
     : draft.rows.some((r) => numberOf(r) <= 0) ? 'Falta el monto de un pago.'
     : rows.some((r) => r.due_type === 'fixed' && !r.due_date) ? 'Falta la fecha de un pago.'
     : left_cents > 0 ? `Faltan ${money(left_cents)} por repartir.`
     : left_cents < 0 ? `El plan se pasa por ${money(-left_cents)}.`
     : null
-  return { rows, amounts, left_cents, total_cents: total, discount_cents: discount, problem }
+  return { rows, amounts, left_cents, problem }
 }
 
 /**
@@ -66,15 +63,15 @@ export function readPlan(draft: PlanDraft, grossCents: number): {
  * contrato, y su fecha. No hay plantillas. Se usa igual en la sesión de venta y
  * en la ficha de la clienta.
  */
-export function PlanBuilder({ gross, draft, onChange, weddingDate, minDays = 0 }: {
-  /** Total del contrato antes del descuento. */
-  gross: number
+export function PlanBuilder({ total, draft, onChange, weddingDate, minDays = 0 }: {
+  /** El total del contrato. */
+  total: number
   draft: PlanDraft
   onChange: (draft: PlanDraft) => void
   weddingDate: string | null
   minDays?: number
 }) {
-  const plan = readPlan(draft, gross)
+  const plan = readPlan(draft, total)
   const set = (key: number, over: Partial<DraftRow>) =>
     onChange({ ...draft, rows: draft.rows.map((r) => (r.key === key ? { ...r, ...over } : r)) })
 
@@ -89,19 +86,19 @@ export function PlanBuilder({ gross, draft, onChange, weddingDate, minDays = 0 }
   /** Cambia entre $ y % sin perder lo que ya valía ese pago. */
   function toggleUnit(r: DraftRow, unit: '$' | '%', cents: number) {
     if (r.unit === unit) return
-    const value = cents <= 0 || plan.total_cents <= 0 ? ''
+    const value = cents <= 0 || total <= 0 ? ''
       : unit === '$' ? plain(cents)
-      : String(Number(((cents / plan.total_cents) * 100).toFixed(2)))
+      : String(Number(((cents / total) * 100).toFixed(2)))
     set(r.key, { unit, value })
   }
 
   /** Lo que falta, en N pagos mensuales iguales; el último lleva el sobrante. */
   function splitRest(n: number) {
     const kept = draft.rows.filter((r) => numberOf(r) > 0)
-    const left = readPlan({ ...draft, rows: kept }, gross).left_cents
+    const left = readPlan({ ...draft, rows: kept }, total).left_cents
     if (left <= 0) return
     const each = Math.floor(left / n / 100) * 100
-    const from = sortPlan(readPlan({ ...draft, rows: kept }, gross).rows).filter((r) => r.due_date).at(-1)?.due_date ?? null
+    const from = sortPlan(readPlan({ ...draft, rows: kept }, total).rows).filter((r) => r.due_date).at(-1)?.due_date ?? null
     onChange({
       ...draft,
       rows: [...kept, ...Array.from({ length: n }, (_, i) => row({
@@ -137,13 +134,13 @@ export function PlanBuilder({ gross, draft, onChange, weddingDate, minDays = 0 }
             <span className="plan__calc mono">
               {r.unit === '%'
                 ? `= ${money(plan.amounts[i] ?? 0)}`
-                : plan.total_cents > 0 && numberOf(r) > 0 ? `= ${Number(((numberOf(r) / plan.total_cents) * 100).toFixed(1))}%` : ''}
+                : total > 0 && numberOf(r) > 0 ? `= ${Number(((numberOf(r) / total) * 100).toFixed(1))}%` : ''}
             </span>
           </div>
           <div className="plan__when">
             {r.pickup
               ? <span className="plan__pickup">Al recoger el vestido</span>
-              : <input type="date" aria-label={`Fecha del pago ${i + 1}`} value={r.date} onChange={(e) => set(r.key, { date: e.target.value })} />}
+              : <DateInput aria-label={`Fecha del pago ${i + 1}`} value={r.date} onChange={(e) => set(r.key, { date: e.target.value })} />}
             <button type="button" className="btn-link btn-link--small" onClick={() => set(r.key, { pickup: !r.pickup })}>
               {r.pickup ? 'Poner fecha' : 'Al recoger'}
             </button>
@@ -176,14 +173,7 @@ export function PlanBuilder({ gross, draft, onChange, weddingDate, minDays = 0 }
       </div>
 
       <div className="plan__sum">
-        <label>
-          Descuento (opcional)
-          <input
-            type="text" inputMode="decimal" className="money" autoComplete="off"
-            value={draft.discount} onChange={(e) => onChange({ ...draft, discount: e.target.value })}
-          />
-        </label>
-        <p className="big-figure">Total: <span className="mono">{money(Math.max(0, plan.total_cents))}</span></p>
+        <p className="big-figure">Total: <span className="mono">{money(total)}</span></p>
       </div>
       {plan.problem
         ? <p className="state late" role="status">{plan.problem}</p>

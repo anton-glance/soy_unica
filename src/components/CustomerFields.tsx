@@ -1,6 +1,7 @@
 import { ApiError } from '../lib/api'
 import { todayLocal } from '../lib/period'
-import { NAME_MAX, customerProblem, phoneDigits, weddingMax, type CustomerData } from '../../shared/customer'
+import { NAME_MAX, WEDDING_EARLY, customerProblem, phoneDigits, weddingMax, type CustomerData } from '../../shared/customer'
+import { DateInput } from './DateInput'
 import { Field } from './Field'
 import { PhoneInput, phoneDigitsFromMasked } from './PhoneInput'
 
@@ -26,11 +27,9 @@ export function CustomerFields({ initial }: { initial?: CustomerData }) {
       */}
       <Field label="Fecha del evento" hint="Déjala vacía sólo si de verdad no hay fecha">
         {(id) => (
-          <input
-            id={id} name="wedding_date" type="date" defaultValue={initial?.wedding_date ?? ''}
-            className={initial?.wedding_date ? undefined : 'mask-empty'}
-            min={initial ? undefined : today} max={weddingMax(today)}
-            onChange={(e) => e.currentTarget.classList.toggle('mask-empty', !e.currentTarget.value)}
+          <DateInput
+            id={id} name="wedding_date" defaultValue={initial?.wedding_date ?? ''}
+            min={today} max={weddingMax(today)} earlyMessage={WEDDING_EARLY}
           />
         )}
       </Field>

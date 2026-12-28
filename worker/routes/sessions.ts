@@ -10,7 +10,6 @@ import { activateStmts, assertSignable } from '../lib/signing'
 import { parsePlan, type PlanInput } from '../lib/schedule'
 import { replacePlanStmts } from '../lib/contractMoney'
 import { readCustomer } from '../lib/customer'
-import { readDiscount } from './contracts'
 import { loadItem } from './items'
 import { reapAbandoned } from '../lib/reaper'
 
@@ -385,16 +384,15 @@ app.post('/:id{[0-9]+}/terms', async (c) => {
   assertOpen(row)
   const contract = await contractOf(c.env.DB, row)
   const body = await readJson<PlanInput>(c)
-  const discount = readDiscount(body.discount_cents, contract)
-  const total = contract.total_cents + contract.discount_cents - discount
+  const total = contract.total_cents
   const { schedule, name } = parsePlan(body.rows, total)
   const generatedOn = todayISO()
   await c.env.DB.batch([
     ...replacePlanStmts(c.env.DB, contract.id, schedule),
-    stmt(c.env.DB, `UPDATE contracts SET plan_id = NULL, plan_name = ?, discount_cents = ?, total_cents = ?, schedule_generated_on = ?, updated_at = ?
-                    WHERE id = ?`, name, discount, total, generatedOn, nowIso(), contract.id),
+    stmt(c.env.DB, `UPDATE contracts SET plan_id = NULL, plan_name = ?, schedule_generated_on = ?, updated_at = ?
+                    WHERE id = ?`, name, generatedOn, nowIso(), contract.id),
     ...advance(c.env.DB, row, 'terms', name),
-    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'terms', after: { schedule, discount_cents: discount, total_cents: total } }),
+    auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: contract.id, action: 'terms', after: { schedule, total_cents: total } }),
   ])
   return c.json({ plan: name, total_cents: total, schedule, schedule_generated_on: generatedOn })
 })

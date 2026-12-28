@@ -25,6 +25,14 @@ function phoneMaskCaret(digitCount: number): number {
   return 6 + digitCount
 }
 
+/** El cursor nunca antes del primer dígito ni más allá del primer hueco vacío. */
+function keepCaret(el: HTMLInputElement) {
+  const { selectionStart: from, selectionEnd: to } = el
+  if (from === null || from !== to) return
+  const caret = Math.max(4, Math.min(from, phoneMaskCaret(phoneDigitsFromMasked(el.value).slice(0, 10).length)))
+  if (caret !== from) el.setSelectionRange(caret, caret)
+}
+
 /**
  * El «+52» es fijo: no se puede borrar, y no viaja con el número. Lo que ve la
  * vendedora es la máscara «+52 __ ____ ____»; al guardar se leen de ahí mismo sólo
@@ -44,17 +52,17 @@ export function PhoneInput({ id, name, initial = '' }: { id: string; name: strin
       inputMode="numeric"
       autoComplete="tel"
       defaultValue={formatPhoneMask(start)}
-      onFocus={(e) => {
-        // Si todavía no hay nada tecleado, el cursor arranca después del prefijo.
-        const el = e.currentTarget
-        if (phoneDigitsFromMasked(el.value).length === 0) el.setSelectionRange(4, 4)
-      }}
+      // El toque pone el cursor donde cayó el dedo: se regresa al primer hueco
+      // vacío. Sobre los dígitos ya tecleados sí se queda, para corregir uno.
+      onSelect={(e) => keepCaret(e.currentTarget)}
+      onClick={(e) => keepCaret(e.currentTarget)}
       onInput={(e) => {
         const el = e.currentTarget
         const digits = phoneDigitsFromMasked(el.value).slice(0, 10)
+        const before = phoneDigitsFromMasked(el.value.slice(0, el.selectionStart ?? el.value.length))
         el.value = formatPhoneMask(digits)
         el.classList.toggle('mask-empty', digits.length === 0)
-        const caret = phoneMaskCaret(digits.length)
+        const caret = phoneMaskCaret(Math.min(before.length, digits.length))
         el.setSelectionRange(caret, caret)
       }}
     />

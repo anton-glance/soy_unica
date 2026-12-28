@@ -4,7 +4,7 @@ import { isDate } from './dates'
 import { MAX_PLAN_ROWS, planAmounts, planName, sortPlan, type PlanRow, type ScheduleRow } from '../../shared/plan'
 
 /** Lo que manda la tableta: un renglón por pago, en pesos o en porcentaje. */
-export interface PlanInput { rows?: unknown; discount_cents?: number }
+export interface PlanInput { rows?: unknown }
 
 /**
  * Revisa el plan que se armó para una clienta y lo deja listo para guardar.

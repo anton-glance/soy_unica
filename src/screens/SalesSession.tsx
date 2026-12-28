@@ -7,6 +7,7 @@ import { CustomerFields, readCustomer } from '../components/CustomerFields'
 import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
 import { PlanBuilder, emptyPlan, planFrom, readPlan, type PlanDraft } from '../components/PlanBuilder'
+import { ScrollTable } from '../components/ScrollTable'
 import { Dialog } from '../components/Dialog'
 import { GownArt } from '../components/GownArt'
 import { PhotoGallery } from '../components/PhotoGallery'
@@ -322,7 +323,7 @@ function Kiosk({ sessionId, onChange, onClosed }: {
 
   function renderTable(rows: KioskItem[], withKind: boolean) {
     return (
-      <div className="k-table-wrap">
+      <ScrollTable className="k-table-wrap">
         <table className="tbl k-table">
           <thead>
             <tr>
@@ -369,7 +370,7 @@ function Kiosk({ sessionId, onChange, onClosed }: {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollTable>
     )
   }
 
@@ -385,7 +386,7 @@ function Kiosk({ sessionId, onChange, onClosed }: {
       // llegar al final de la lista.
       right={
         <div className="row" style={{ alignItems: 'center', flexWrap: 'nowrap', gap: 'var(--space-5)' }}>
-          <span className="pill"><span className="dot" />Sesión abierta</span>
+          <span className="pill"><span className="dot" /><span className="wide-only">Sesión abierta</span></span>
           <CloseControl ref={closeRef} sessionId={sessionId} onClosed={onClosed} trigger={(open) => <IconButton kind="close" label="Cerrar sesión" onClick={open} />} />
         </div>
       }
@@ -726,7 +727,7 @@ function Terms({ sessionId, folio, onDone }: { sessionId: number; folio: string;
       setData(d)
       setError(null)
       // Al agregar algo se conserva lo que ya se estaba tecleando del plan.
-      if (fresh) setDraft(planFrom(d.installments, d.contract.discount_cents))
+      if (fresh) setDraft(planFrom(d.installments))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo cargar el contrato.')
     }
@@ -736,21 +737,24 @@ function Terms({ sessionId, folio, onDone }: { sessionId: number; folio: string;
   if (error) return <p className="err">{error}</p>
   if (!data) return <span className="spinner" aria-hidden="true" />
 
-  const gross = data.contract.total_cents + data.contract.discount_cents
-  const plan = readPlan(draft, gross)
+  const total = data.contract.total_cents
+  const discount = data.contract.discount_cents
+  const plan = readPlan(draft, total)
   return (
     <>
       <div className="panel">
         <ContractLines
-          folio={folio} lines={data.lines} total={gross} editable title="Lo que se lleva"
+          folio={folio} lines={data.lines} total={total + discount} editable title="Lo que se lleva"
           onChange={() => load(false)}
         />
-        <div className="total-line"><p className="big-figure">Suma: <span className="mono">{money(gross)}</span></p></div>
+        <div className="total-line"><p className="big-figure">Suma: <span className="mono">{money(total + discount)}</span></p></div>
+        {/* Ya no se dan descuentos en el plan; uno pactado antes se respeta. */}
+        {discount > 0 && <p className="muted">Menos el descuento ya pactado: {money(discount)}</p>}
       </div>
       <div className="panel">
         <h3 style={{ marginBottom: 'var(--space-6)' }}>Plan de pago</h3>
         <PlanBuilder
-          gross={gross} draft={draft} onChange={setDraft}
+          total={total} draft={draft} onChange={setDraft}
           weddingDate={data.customer?.wedding_date ?? null} minDays={data.store?.min_days_before_wedding ?? 0}
         />
       </div>
@@ -759,7 +763,7 @@ function Terms({ sessionId, folio, onDone }: { sessionId: number; folio: string;
           disabled={plan.problem !== null}
           done="Plan guardado"
           onAction={async () => {
-            await post(`/sessions/${sessionId}/terms`, { rows: plan.rows, discount_cents: plan.discount_cents })
+            await post(`/sessions/${sessionId}/terms`, { rows: plan.rows })
             await onDone()
           }}
         >

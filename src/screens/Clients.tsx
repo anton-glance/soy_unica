@@ -25,6 +25,8 @@ import { PrintContrato } from './PrintContrato'
 import { PrintMedidas } from './PrintMedidas'
 import { shownPct } from '../../shared/plan'
 import { ContractLog, ContractTotal, PointsPanel, type Adjustment, type TimelineEntry } from './ClientExtras'
+import { ScrollTable } from '../components/ScrollTable'
+import { DateInput } from '../components/DateInput'
 
 const LOST_LABEL: Record<string, string> = Object.fromEntries(LOST_REASONS.map((r) => [r.value, r.label]))
 
@@ -181,7 +183,7 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
     // El título vive en la barra de arriba, como en Inventario.
     <Screen
       title="Clientes" onBack={onBack} backLabel="Regresar al inicio"
-      right={<button type="button" className="btn-main" onClick={onNew}>Agregar clienta</button>}
+      right={<button type="button" className="btn-main" onClick={onNew}>Agregar<span className="wide-only"> clienta</span></button>}
     >
       <div className="wrap">
         {error && <p className="err">{error}</p>}
@@ -200,7 +202,7 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
           {filtered && <button type="button" className="btn-link btn-link--small" onClick={clear}>Quitar filtros</button>}
         </p>
 
-        <div>
+        <ScrollTable>
           <table className="tbl tbl--clients">
             <thead>
               <tr>
@@ -241,7 +243,7 @@ function ClientList({ onBack, onNew, onOpen }: { onBack: () => void; onNew: () =
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollTable>
       </div>
     </Screen>
   )
@@ -546,7 +548,7 @@ function ContractView({ folio, startWith = null, onBack }: { folio: string; star
                   />
                 )}
               </Field>
-              <Field label="Fecha">{(id) => <input id={id} type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} />}</Field>
+              <Field label="Fecha">{(id) => <DateInput id={id} value={paidAt} onChange={(e) => setPaidAt(e.target.value)} />}</Field>
             </div>
 
             {cents > 0 && planned > 0 && cents < planned && (
@@ -785,10 +787,10 @@ function ActivateContract({ detail, onPrint, onChange, onDone }: {
 
 /** El plan de esta clienta, en cualquier momento. Los abonos ya hechos se quedan. */
 function EditPlan({ detail, onClose, onSaved }: { detail: Detail; onClose: () => void; onSaved: () => Promise<void> }) {
-  const [draft, setDraft] = useState(() => planFrom(detail.installments, detail.contract.discount_cents))
-  const gross = detail.contract.total_cents + detail.contract.discount_cents
-  const plan = readPlan(draft, gross)
-  const belowPaid = plan.total_cents < detail.ledger.paid_cents
+  const [draft, setDraft] = useState(() => planFrom(detail.installments))
+  const total = detail.contract.total_cents
+  const plan = readPlan(draft, total)
+  const belowPaid = total < detail.ledger.paid_cents
   return (
     <Dialog
       title="Plan de pago" onCancel={onClose} closeLabel="Cancelar" big
@@ -798,7 +800,7 @@ function EditPlan({ detail, onClose, onSaved }: { detail: Detail; onClose: () =>
           <ActionButton
             disabled={plan.problem !== null || belowPaid} done="Guardado"
             onAction={async () => {
-              await post(`/contracts/${encodeURIComponent(detail.contract.folio)}/plan`, { rows: plan.rows, discount_cents: plan.discount_cents })
+              await post(`/contracts/${encodeURIComponent(detail.contract.folio)}/plan`, { rows: plan.rows })
               await onSaved()
             }}
           >
@@ -814,7 +816,7 @@ function EditPlan({ detail, onClose, onSaved }: { detail: Detail; onClose: () =>
         </p>
       )}
       <PlanBuilder
-        gross={gross} draft={draft} onChange={setDraft}
+        total={total} draft={draft} onChange={setDraft}
         weddingDate={detail.customer?.wedding_date ?? null} minDays={detail.store?.min_days_before_wedding ?? 0}
       />
       {belowPaid && <p className="state late">Ya pagó {money(detail.ledger.paid_cents)}: el total no puede quedar debajo de eso.</p>}

@@ -13,6 +13,11 @@ export function todayISO(at: Date = new Date()): string {
   return at.toISOString().slice(0, 10)
 }
 
+/** El día de hoy en la tienda: en UTC, desde las seis de la tarde ya es mañana. */
+export function todayMX(at: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
+}
+
 export function isDate(value: unknown): value is string {
   return isCalendarDate(value)
 }

@@ -47,9 +47,10 @@ describe('del plan armado al contrato impreso', () => {
     expect((await terms([{ pct: 120, due_type: 'on_pickup' }])).status).toBeGreaterThanOrEqual(400)
   })
 
-  it('mezcla pesos y porcentaje, con descuento, y adelanta la sesión', async () => {
-    const total = dress.price_cents - 100_000
+  it('mezcla pesos y porcentaje, sin descuentos, y adelanta la sesión', async () => {
+    const total = dress.price_cents
     const terms = await tablet.post<{ total_cents: number; schedule: Installment[] }>(`/api/sessions/${sessionId}/terms`, {
+      // Una tableta sin actualizar todavía podría mandarlo: no cuenta.
       discount_cents: 100_000,
       rows: [
         { pct: 50, due_type: 'fixed', due_date: '2027-02-01' },
