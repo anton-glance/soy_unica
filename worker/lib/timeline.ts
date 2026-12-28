@@ -7,13 +7,14 @@ import { centsToMXN } from './money'
  * nada se guarda dos veces—:
  *
  *   clienta registrada · contrato firmado · hojas y fotos (medidas, ajustes,
- *   entrega) · pagos y pagos cancelados · accesorios agregados o quitados ·
+ *   entrega) · avance del vestido · pagos y pagos cancelados · renglones
+ *   agregados, editados o quitados · cambios al plan y a sus datos ·
  *   ajustes de valor con su motivo · puntos · comentarios escritos a mano.
  */
 
 export type TimelineKind =
   | 'client' | 'contract' | 'document' | 'payment' | 'payment_void'
-  | 'accessory_add' | 'accessory_remove' | 'adjust' | 'points' | 'comment'
+  | 'accessory_add' | 'accessory_remove' | 'line_edit' | 'plan' | 'progress' | 'data' | 'adjust' | 'points' | 'comment'
 
 export interface TimelineEntry {
   at: string
@@ -36,7 +37,7 @@ function parse(json: string | null): Record<string, unknown> {
 
 export async function contractTimeline(
   db: D1Database,
-  contract: { id: number; folio: string; customer_id: number | null; signed_at: string | null; created_at?: string; plan_name: string | null; total_cents: number; seller_id: number },
+  contract: { id: number; folio: string; customer_id: number | null; signed_at: string | null; created_at?: string; plan_name: string | null; total_cents: number; signed_total_cents: number | null; seller_id: number },
 ): Promise<TimelineEntry[]> {
   const users = new Map((await all<{ id: number; name: string }>(db, `SELECT id, name FROM users`)).map((u) => [u.id, u.name]))
   const who = (id: number | null | undefined) => (id ? users.get(id) ?? null : null)
@@ -47,29 +48,19 @@ export async function contractTimeline(
     if (customer) out.push({ at: customer.created_at, kind: 'client', text: 'Clienta registrada', by: null })
   }
 
-  // El total con el que se firmó: el de hoy menos todo lo que cambió después
-  // (ajustes de valor, accesorios agregados después y los que se quitaron y
-  // venían desde la firma; uno agregado y luego quitado se anula solo).
-  const later = await one<{ adj: number; added: number; removed: number }>(db,
-    `SELECT
-       (SELECT IFNULL(SUM(delta_cents), 0) FROM contract_adjustments WHERE contract_id = ?1) AS adj,
-       (SELECT IFNULL(SUM(price_cents), 0) FROM contract_items WHERE contract_id = ?1 AND added_at IS NOT NULL) AS added,
-       (SELECT IFNULL(SUM(json_extract(after, '$.price_cents')), 0) FROM audit_log
-         WHERE entity = 'contract' AND entity_id = CAST(?1 AS TEXT) AND action = 'accessory_removed'
-           AND IFNULL(json_extract(after, '$.added_later'), 0) = 0) AS removed`,
-    contract.id)
-  const signedTotal = contract.total_cents - (later?.adj ?? 0) - (later?.added ?? 0) + (later?.removed ?? 0)
+  const signedTotal = contract.signed_total_cents ?? contract.total_cents
   const signedAt = contract.signed_at ?? contract.created_at
   if (signedAt) {
     out.push({
       at: signedAt, kind: 'contract', by: who(contract.seller_id),
-      text: `Contrato ${contract.folio} ${contract.signed_at ? 'firmado' : 'registrado'}${contract.plan_name ? ` · plan ${contract.plan_name}` : ''} · total ${centsToMXN(signedTotal)}`,
+      text: `Contrato ${contract.folio} ${contract.signed_at ? 'firmado' : 'registrado'}${contract.plan_name ? ` · ${contract.plan_name}` : ''} · total ${centsToMXN(signedTotal)}`,
     })
   }
 
-  for (const f of await all<{ kind: string; created_at: string; uploaded_by: number | null }>(db,
-    `SELECT kind, created_at, uploaded_by FROM files WHERE contract_id = ? AND kind IN ('measurement_sheet','contract','adjustments','delivery') ORDER BY created_at`, contract.id)) {
-    out.push({ at: f.created_at, kind: 'document', text: DOC[f.kind] ?? f.kind, by: who(f.uploaded_by) })
+  for (const f of await all<{ kind: string; label: string | null; created_at: string; uploaded_by: number | null }>(db,
+    `SELECT kind, label, created_at, uploaded_by FROM files f WHERE contract_id = ? AND kind IN ('measurement_sheet','contract','adjustments','delivery')
+        AND NOT EXISTS (SELECT 1 FROM contract_item_files cf WHERE cf.file_id = f.id) ORDER BY created_at`, contract.id)) {
+    out.push({ at: f.created_at, kind: 'document', text: f.label ? `Documento guardado: ${f.label}` : (DOC[f.kind] ?? f.kind), by: who(f.uploaded_by) })
   }
 
   for (const p of await all<{ amount_cents: number; method: string; receipt_folio: string | null; collected_by: number; created_at: string; paid_at: string | null; voided_at: string | null; voided_by: number | null; void_reason: string | null }>(db,
@@ -84,17 +75,33 @@ export async function contractTimeline(
     }
   }
 
-  for (const a of await all<{ at: string; action: string; after: string | null; user_id: number | null }>(db,
-    `SELECT at, action, after, user_id FROM audit_log
-      WHERE entity = 'contract' AND entity_id = ? AND action IN ('accessory_added','accessory_removed') ORDER BY at, id`, String(contract.id))) {
+  for (const a of await all<{ at: string; entity: string; action: string; before: string | null; after: string | null; user_id: number | null }>(db,
+    `SELECT at, entity, action, before, after, user_id FROM audit_log
+      WHERE (entity = 'contract' AND entity_id = ?
+             AND action IN ('accessory_added','accessory_removed','line_added','line_removed','line_edited','plan','progress'))
+         OR (entity = 'customer' AND entity_id = ? AND action IN ('update','status'))
+      ORDER BY at, id`, String(contract.id), String(contract.customer_id ?? ''))) {
     const after = parse(a.after)
-    const what = String(after.description ?? after.item ?? 'accesorio')
+    const before = parse(a.before)
+    const by = who(a.user_id)
+    const what = String(after.description ?? after.item ?? 'renglón')
     const price = typeof after.price_cents === 'number' ? ` · ${centsToMXN(after.price_cents)}` : ''
-    out.push({
-      at: a.at, by: who(a.user_id),
-      kind: a.action === 'accessory_added' ? 'accessory_add' : 'accessory_remove',
-      text: `${a.action === 'accessory_added' ? 'Accesorio agregado' : 'Accesorio quitado'}: ${what}${price}`,
-    })
+    if (a.entity === 'customer') {
+      out.push({ at: a.at, by, kind: 'data', text: a.action === 'status'
+        ? `Estado: ${after.status ? `«${String(after.status)}»` : 'sin estado'}`
+        : `Datos de la clienta actualizados${after.changes ? `: ${String(after.changes)}` : ''}` })
+    } else if (a.action === 'accessory_added' || a.action === 'line_added') {
+      out.push({ at: a.at, by, kind: 'accessory_add', text: `Agregado: ${what}${price}` })
+    } else if (a.action === 'accessory_removed' || a.action === 'line_removed') {
+      out.push({ at: a.at, by, kind: 'accessory_remove', text: `Quitado: ${what}${price}` })
+    } else if (a.action === 'line_edited') {
+      const from = typeof before.price_cents === 'number' && before.price_cents !== after.price_cents ? ` (antes ${centsToMXN(before.price_cents)})` : ''
+      out.push({ at: a.at, by, kind: 'line_edit', text: `Editado: ${what}${price}${from}` })
+    } else if (a.action === 'plan') {
+      out.push({ at: a.at, by, kind: 'plan', text: `Plan de pago cambiado: ${String(after.summary ?? '')}` })
+    } else {
+      out.push({ at: a.at, by, kind: 'progress', text: String(after.label ?? '') })
+    }
   }
 
   for (const a of await all<{ delta_cents: number; reason: string; total_before_cents: number; total_after_cents: number; created_at: string; created_by: number }>(db,

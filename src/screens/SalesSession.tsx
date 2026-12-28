@@ -1,11 +1,12 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ApiError, UnauthorizedError, get, post } from '../lib/api'
-import { money } from '../lib/format'
+import { money, parseMoney } from '../lib/format'
 import { useSession } from '../lib/session'
 import { todayLocal } from '../lib/period'
 import { useNavigate } from '../lib/router'
 import { ActionButton } from '../components/ActionButton'
 import { PhotoCapture } from '../components/PhotoCapture'
+import { PlanBuilder, emptyPlan, planFrom, readPlan, type PlanDraft } from '../components/PlanBuilder'
 import { Dialog } from '../components/Dialog'
 import { GownArt } from '../components/GownArt'
 import { PhotoGallery } from '../components/PhotoGallery'
@@ -15,6 +16,8 @@ import { PrintOverlay } from '../components/PrintOverlay'
 import { Screen } from '../components/Screen'
 import { PrintMedidas } from './PrintMedidas'
 import { PrintContrato } from './PrintContrato'
+import { ContractLines, type ContractLine } from './ContractLines'
+import type { PlanRow } from '../../shared/plan'
 
 /**
  * El identificador de la sesión de venta vive en `localStorage`, por navegador.
@@ -52,13 +55,14 @@ function missingLabel(item: KioskItem): string | null {
   return `Falta: ${fields.map((f) => FALTA_LABEL[f] ?? f).join(', ')}`
 }
 
-/** Por qué no se puede agregar al carrito, o null si sí se puede. */
-function blockReason(item: KioskItem): string | null {
-  if (!item.available) return 'No disponible'
-  const falta = missingLabel(item)
-  if (falta) return falta
-  if (item.held_by_other) return 'La tiene otra novia'
-  return null
+/**
+ * Lo que conviene saber antes de venderlo. Es sólo un aviso: cualquier artículo
+ * del inventario se puede vender, esté agotado, incompleto o en otra tableta.
+ */
+function noticeOf(item: KioskItem): string | null {
+  if (item.held_by_other) return 'Lo está viendo otra clienta'
+  if (!item.available) return 'Sin existencias'
+  return missingLabel(item)
 }
 
 /** La miniatura de una tarjeta: su foto principal, o el dibujo genérico si no tiene. */
@@ -75,7 +79,7 @@ const KIND_LABEL: Record<Exclude<ItemKind, 'dress'>, string> = {
 interface SessionState {
   session: { id: number; stage: Stage; contract_id: number | null; closed_at: string | null }
   favorites: number[]
-  contract: { id: number; folio: string; total_cents: number; plan_id: number | null; plan_name: string | null } | null
+  contract: { id: number; folio: string; total_cents: number; plan_name: string | null } | null
   customer: { name: string; apellido: string; phone: string; wedding_date: string | null } | null
   documents: { id: string; kind: string }[]
 }
@@ -95,12 +99,12 @@ const STAGE_TITLE: Record<Stage, string> = {
 }
 const STAGE_HINT: Record<Stage, string> = {
   browsing: '', fitting: '',
-  selected: 'Los cuatro datos son obligatorios. La fecha del evento decide qué planes se pueden ofrecer.',
+  selected: 'Los cuatro datos son obligatorios. La fecha del evento sale en el contrato.',
   bride_data: '',
   sheet_printed: 'Las medidas no se capturan al sistema: la foto de la hoja firmada es la evidencia de la tienda.',
-  sheet_signed: 'Sólo aparecen los planes que caben por precio, por meses y por la fecha del evento.',
-  terms: 'El contrato se activa sólo con las dos fotos: la hoja de medidas y el contrato.',
-  contract_printed: 'El contrato se activa sólo con las dos fotos: la hoja de medidas y el contrato.',
+  sheet_signed: 'Revisa lo que se lleva y arma su plan: cada pago en pesos o en porcentaje, con su fecha.',
+  terms: 'El contrato se activa con la foto del contrato firmado.',
+  contract_printed: 'El contrato se activa con la foto del contrato firmado.',
   signed: '', payment: '', closed: '',
 }
 
@@ -228,7 +232,7 @@ export function SalesSession() {
         {stage === 'selected' && <BrideForm sessionId={sessionId} onDone={refresh} />}
         {stage === 'bride_data' && <SheetPrint sessionId={sessionId} state={state} onDone={refresh} />}
         {stage === 'sheet_printed' && <SheetSigned sessionId={sessionId} state={state} onDone={refresh} />}
-        {stage === 'sheet_signed' && <Terms sessionId={sessionId} onDone={refresh} />}
+        {stage === 'sheet_signed' && <Terms sessionId={sessionId} folio={state.contract?.folio ?? ''} onDone={refresh} />}
         {stage === 'terms' && <ContractPrint sessionId={sessionId} state={state} onDone={refresh} />}
         {stage === 'contract_printed' && <SignContract sessionId={sessionId} state={state} onDone={refresh} />}
         {/* 'signed' y 'payment' no dibujan nada aquí: el efecto de arriba ya
@@ -314,11 +318,7 @@ function Kiosk({ sessionId, onChange, onClosed }: {
     }
   }
 
-  // Se muestra todo, pero lo agotado, incompleto o que otra sesión tiene en su
-  // carrito no se puede agregar. Si ya estaba en este carrito, se puede quitar.
-  const addBlocked = (item: KioskItem) => !item.favorite && blockReason(item) !== null
-
-  const statusOf = (item: KioskItem): string => (item.favorite ? 'En el carrito' : (blockReason(item) ?? ''))
+  const statusOf = (item: KioskItem): string => (item.favorite ? 'En el carrito' : (noticeOf(item) ?? ''))
 
   function renderTable(rows: KioskItem[], withKind: boolean) {
     return (
@@ -342,7 +342,7 @@ function Kiosk({ sessionId, onChange, onClosed }: {
           </thead>
           <tbody>
             {rows.map((item) => (
-              <tr key={item.id} className={item.favorite ? 'in-cart' : addBlocked(item) ? 'is-blocked' : undefined} onClick={() => void openDetail(item)}>
+              <tr key={item.id} className={item.favorite ? 'in-cart' : undefined} onClick={() => void openDetail(item)}>
                 <td><ItemArt item={item} className="k-thumb" /></td>
                 <td className="mono">{item.code}</td>
                 <td className="model">{item.name}</td>
@@ -351,7 +351,7 @@ function Kiosk({ sessionId, onChange, onClosed }: {
                 <td>{item.size ?? ''}</td>
                 {!withKind && <td>{item.cut ?? ''}</td>}
                 <td>{item.color ?? ''}</td>
-                {showPrices && <td className="mono">{money(item.price_cents)}</td>}
+                {showPrices && <td className="mono">{item.price_cents > 0 ? money(item.price_cents) : ''}</td>}
                 <td className="mono">{item.quantity === null ? '' : item.quantity}</td>
                 <td className={item.favorite ? 'k-state k-state--mine' : 'k-state'}>{statusOf(item)}</td>
                 <td>
@@ -360,7 +360,6 @@ function Kiosk({ sessionId, onChange, onClosed }: {
                     className="cart-add"
                     aria-pressed={item.favorite}
                     aria-label={`${item.favorite ? 'Quitar del carrito' : 'Agregar al carrito'}: ${item.name}`}
-                    disabled={addBlocked(item)}
                     onClick={(e) => { e.stopPropagation(); void toggleCart(item) }}
                   >
                     {item.favorite ? '✓' : '+'}
@@ -447,13 +446,12 @@ function Kiosk({ sessionId, onChange, onClosed }: {
                 <dt>Talla</dt><dd>{open.size ?? '—'}</dd>
                 <dt>Corte</dt><dd>{open.cut ?? '—'}</dd>
                 <dt>Color</dt><dd>{open.color ?? '—'}</dd>
-                {blockReason(open) && (<><dt>Estado</dt><dd>{blockReason(open)}</dd></>)}
+                {noticeOf(open) && (<><dt>Aviso</dt><dd>{noticeOf(open)}</dd></>)}
               </dl>
               <div className="row">
                 <button
                   type="button"
                   className="btn-main"
-                  disabled={addBlocked(open)}
                   onClick={() => { void toggleCart(open); setOpen(null) }}
                 >
                   {open.favorite ? 'Quitar del carrito' : 'Agregar al carrito'}
@@ -474,8 +472,8 @@ function Kiosk({ sessionId, onChange, onClosed }: {
           // carrito se conserva, sólo se sigue agregando.
           onAddAccessories={() => { setCartOpen(false); setFilter('accesorios'); window.scrollTo({ top: 0 }) }}
           onRemove={toggleCart}
-          onContinue={async (dressId, accessoryIds) => {
-            await post(`/sessions/${sessionId}/select`, { item_id: dressId, accessory_item_ids: accessoryIds })
+          onContinue={async (dressId, accessoryIds, prices) => {
+            await post(`/sessions/${sessionId}/select`, { item_id: dressId, accessory_item_ids: accessoryIds, prices })
             await onChange()
           }}
         />
@@ -486,9 +484,8 @@ function Kiosk({ sessionId, onChange, onClosed }: {
 
 /**
  * El carrito: lo que se agregó con el (+), vestido y accesorios juntos, con su
- * total. Un contrato lleva un solo vestido, así que el botón de las medidas
- * espera a que haya exactamente uno y a que nada de lo que hay ya esté
- * apartado o agotado — dice cuál es el problema en vez de quedarse apagado.
+ * total. Lo único que se pide es que haya exactamente un vestido. A lo que no
+ * tenga precio en Inventario se le puede escribir uno aquí; si no, va en $0.
  */
 function CartReview({ cart, showPrices, hasAccessories, onClose, onAddAccessories, onRemove, onContinue }: {
   cart: KioskItem[]
@@ -497,22 +494,21 @@ function CartReview({ cart, showPrices, hasAccessories, onClose, onAddAccessorie
   onClose: () => void
   onAddAccessories: () => void
   onRemove: (item: KioskItem) => Promise<void>
-  onContinue: (dressId: number, accessoryIds: number[]) => Promise<void>
+  onContinue: (dressId: number, accessoryIds: number[], prices: Record<number, number>) => Promise<void>
 }) {
   const cartDresses = cart.filter((i) => i.kind === 'dress')
   const cartAccessories = cart.filter((i) => i.kind !== 'dress')
-  const blocked = cart.find((i) => blockReason(i) !== null)
   const dress = cartDresses.length === 1 ? (cartDresses[0] as KioskItem) : null
 
   const problem = cartDresses.length === 0
     ? 'Agrega un vestido para continuar.'
     : cartDresses.length > 1
-      ? 'Un contrato lleva un solo vestido: quita los demás.'
-      : blocked
-        ? `«${blocked.name}» no se puede vender (${(blockReason(blocked) ?? '').toLowerCase()}): quítalo para continuar.`
-        : null
+      ? 'Empieza con un solo vestido: quita los demás. Otro se agrega después, en el plan de pago.'
+      : null
 
-  const total = cart.reduce((n, i) => n + i.price_cents, 0)
+  const [typed, setTyped] = useState<Record<number, string>>({})
+  const priceOf = (i: KioskItem) => (i.price_cents > 0 ? i.price_cents : (parseMoney(typed[i.id] ?? '') ?? 0))
+  const total = cart.reduce((n, i) => n + priceOf(i), 0)
 
   return (
     <Dialog
@@ -530,7 +526,7 @@ function CartReview({ cart, showPrices, hasAccessories, onClose, onAddAccessorie
           <ActionButton
             done="Listo"
             disabled={problem !== null}
-            onAction={async () => { if (dress) await onContinue(dress.id, cartAccessories.map((a) => a.id)) }}
+            onAction={async () => { if (dress) await onContinue(dress.id, cartAccessories.map((a) => a.id), Object.fromEntries(cart.filter((i) => i.price_cents <= 0).map((i) => [i.id, priceOf(i)]))) }}
           >
             Pasar a las medidas
           </ActionButton>
@@ -548,9 +544,19 @@ function CartReview({ cart, showPrices, hasAccessories, onClose, onAddAccessorie
                   {[item.kind === 'dress' ? 'Vestido' : KIND_LABEL[item.kind], item.code, item.size && `talla ${item.size}`].filter(Boolean).join(' · ')}
                 </span>
               </td>
-              {showPrices && <td className="mono">{money(item.price_cents)}</td>}
+              {item.price_cents <= 0
+                ? (
+                  <td>
+                    <input
+                      type="text" inputMode="decimal" className="k-price" placeholder="Precio" autoComplete="off"
+                      aria-label={`Precio de ${item.name}`}
+                      value={typed[item.id] ?? ''} onChange={(e) => setTyped({ ...typed, [item.id]: e.target.value })}
+                    />
+                  </td>
+                )
+                : <td className="mono">{showPrices ? money(item.price_cents) : ''}</td>}
               <td>
-                {blockReason(item) && <span className="state late">{blockReason(item)}</span>}
+                {noticeOf(item) && <span className="state late">{noticeOf(item)}</span>}
               </td>
               <td>
                 <button type="button" className="btn-quiet" style={{ minHeight: 44 }} onClick={() => void onRemove(item)}>
@@ -717,7 +723,10 @@ function SheetPrint({ sessionId, state, onDone }: { sessionId: number; state: Se
 
   return (
     <div className="panel">
-      <button type="button" className="btn-main" onClick={() => setAsking(true)}>Imprimir la hoja de medidas</button>
+      <div className="row">
+        <button type="button" className="btn-main" onClick={() => setAsking(true)}>Imprimir la hoja de medidas</button>
+        <DeferMeasurements sessionId={sessionId} onDone={onDone} />
+      </div>
 
       {asking && (
         <Dialog
@@ -756,9 +765,21 @@ function SheetPrint({ sessionId, state, onDone }: { sessionId: number; state: Se
           <p className="lede">
             Se van a imprimir <b>2 copias</b> con el folio {folio}. Todos los campos de medida salen en blanco.
           </p>
+          <div className="panel-actions">
+            <DeferMeasurements sessionId={sessionId} onDone={onDone} />
+          </div>
         </Dialog>
       )}
     </div>
+  )
+}
+
+/** La venta sigue sin medidas; la hoja queda pendiente en la ficha de la clienta. */
+function DeferMeasurements({ sessionId, onDone }: { sessionId: number; onDone: () => Promise<void> }) {
+  return (
+    <ActionButton className="btn-link" onAction={async () => { await post(`/sessions/${sessionId}/sheet-signed`, { deferred: true }); await onDone() }}>
+      Medidas para después
+    </ActionButton>
   )
 }
 
@@ -786,107 +807,73 @@ function SheetSigned({ sessionId, state, onDone }: { sessionId: number; state: S
           Seguir al plan de pago
         </ActionButton>
         <button type="button" className="btn-quiet" onClick={() => setPrinting(true)}>Volver a imprimir</button>
+        {!has && <DeferMeasurements sessionId={sessionId} onDone={onDone} />}
       </div>
-      {!has && <p className="hint">Primero toma la foto.</p>}
+      {!has && <p className="hint">Toma la foto, o deja las medidas para después y súbela luego desde la ficha de la clienta.</p>}
     </div>
   )
 }
 
-interface Offer {
-  plan: { id: number; name: string; discount_pct: number }
-  total_cents: number
-  discount_cents: number
-  schedule: { seq: number; due_type: 'fixed' | 'on_pickup'; due_date: string | null; amount_cents: number }[]
+interface DraftContract {
+  contract: { folio: string; total_cents: number; discount_cents: number }
+  customer: { wedding_date: string | null } | null
+  lines: ContractLine[]
+  installments: PlanRow[]
+  store: { min_days_before_wedding: number } | null
 }
-interface Rejection { plan_name: string; reason: string; detail: string }
 
-function Terms({ sessionId, onDone }: { sessionId: number; onDone: () => Promise<void> }) {
-  const [offers, setOffers] = useState<Offer[] | null>(null)
-  const [rejected, setRejected] = useState<Rejection[]>([])
-  const [weddingDate, setWeddingDate] = useState<string | null>(null)
-  const [chosen, setChosen] = useState<number | null>(null)
+/** Lo que se lleva y cómo lo va a pagar. No hay planes fijos: se arma con ella. */
+function Terms({ sessionId, folio, onDone }: { sessionId: number; folio: string; onDone: () => Promise<void> }) {
+  const [data, setData] = useState<DraftContract | null>(null)
+  const [draft, setDraft] = useState<PlanDraft>(emptyPlan)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    post<{ offers: Offer[]; rejected: Rejection[]; wedding_date: string | null }>(`/sessions/${sessionId}/quote`, {})
-      .then((data) => {
-        setOffers(data.offers)
-        setRejected(data.rejected ?? [])
-        setWeddingDate(data.wedding_date)
-        // Con un solo plan posible no hay nada que escoger.
-        if (data.offers.length === 1) setChosen((data.offers[0] as Offer).plan.id)
-      })
-      .catch((err: Error) => setError(err.message))
-  }, [sessionId])
+  const load = useCallback(async (fresh: boolean) => {
+    try {
+      const { data: d } = await get<DraftContract>(`/contracts/${encodeURIComponent(folio)}`)
+      setData(d)
+      setError(null)
+      // Al agregar algo se conserva lo que ya se estaba tecleando del plan.
+      if (fresh) setDraft(planFrom(d.installments, d.contract.discount_cents))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar el contrato.')
+    }
+  }, [folio])
+  useEffect(() => { void load(true) }, [load])
 
   if (error) return <p className="err">{error}</p>
-  if (!offers) return <span className="spinner" aria-hidden="true" />
+  if (!data) return <span className="spinner" aria-hidden="true" />
 
+  const gross = data.contract.total_cents + data.contract.discount_cents
+  const plan = readPlan(draft, gross)
   return (
     <>
-      {!weddingDate && (
-        <p className="lede">Sin fecha de evento sólo se pueden ofrecer los planes que se liquidan al recoger el vestido.</p>
-      )}
-
-      {offers.length === 0 && (
-        <div className="panel">
-          <h3 style={{ marginBottom: 'var(--space-6)' }}>Ningún plan cabe todavía</h3>
-          <div className="hist">
-            {rejected.map((r) => (
-              <div key={r.plan_name}><span>{r.plan_name}</span><span className="muted">{r.detail}</span></div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/*
-        El panel entero es el botón. Antes sólo se podía escoger tocando un chip
-        chiquito al final de cada panel; quien tocaba el panel se quedaba con el
-        plan sin escoger y «Guardar el plan» no hacía nada, sin decir por qué.
-      */}
-      {offers.map((offer) => (
-        <button
-          key={offer.plan.id}
-          type="button"
-          className={`panel plan-card${chosen === offer.plan.id ? ' is-chosen' : ''}`}
-          aria-pressed={chosen === offer.plan.id}
-          onClick={() => setChosen(offer.plan.id)}
+      <div className="panel">
+        <ContractLines
+          folio={folio} lines={data.lines} total={gross} editable title="Lo que se lleva"
+          onChange={() => load(false)}
+        />
+        <div className="total-line"><p className="big-figure">Suma: <span className="mono">{money(gross)}</span></p></div>
+      </div>
+      <div className="panel">
+        <h3 style={{ marginBottom: 'var(--space-6)' }}>Plan de pago</h3>
+        <PlanBuilder
+          gross={gross} draft={draft} onChange={setDraft}
+          weddingDate={data.customer?.wedding_date ?? null} minDays={data.store?.min_days_before_wedding ?? 0}
+        />
+      </div>
+      <div className="sticky-action">
+        <ActionButton
+          disabled={plan.problem !== null}
+          done="Plan guardado"
+          onAction={async () => {
+            await post(`/sessions/${sessionId}/terms`, { rows: plan.rows, discount_cents: plan.discount_cents })
+            await onDone()
+          }}
         >
-          <div className="inv-head" style={{ marginBottom: 'var(--space-8)' }}>
-            <div>
-              <h3>{offer.plan.name}</h3>
-              {offer.discount_cents > 0 && <span className="state">Descuento de {money(offer.discount_cents)}</span>}
-            </div>
-            <p className="money">{money(offer.total_cents)}</p>
-          </div>
-          <table className="sched">
-            <thead><tr><th>Pago</th><th>Vence</th><th>Monto</th></tr></thead>
-            <tbody>
-              {offer.schedule.map((row) => (
-                <tr key={row.seq}>
-                  <td>{row.seq} de {offer.schedule.length}</td>
-                  <td>{row.due_type === 'on_pickup' ? 'Al recoger el vestido' : row.due_date?.split('-').reverse().join('/')}</td>
-                  <td className="mono">{money(row.amount_cents)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {chosen === offer.plan.id && <span className="plan-card__mark">Plan escogido</span>}
-        </button>
-      ))}
-
-      {offers.length > 0 && (
-        <div className="sticky-action">
-          <ActionButton
-            disabled={chosen === null}
-            done="Plan guardado"
-            onAction={async () => { await post(`/sessions/${sessionId}/terms`, { plan_id: chosen }); await onDone() }}
-          >
-            Guardar el plan
-          </ActionButton>
-          {chosen === null && <p className="muted">Toca uno de los planes de arriba.</p>}
-        </div>
-      )}
+          Guardar el plan
+        </ActionButton>
+      </div>
     </>
   )
 }
@@ -901,11 +888,13 @@ function ContractPrint({ sessionId, state, onDone }: { sessionId: number; state:
   const folio = state.contract?.folio ?? ''
   const [printing, setPrinting] = useState(false)
   const [asking, setAsking] = useState(true)
+  const [editing, setEditing] = useState(false)
 
+  if (editing) return <Terms sessionId={sessionId} folio={folio} onDone={async () => { await onDone(); setEditing(false) }} />
   if (printing) {
     return (
       <PrintOverlay>
-        <PrintContrato folio={folio} onBack={() => setPrinting(false)} />
+        <PrintContrato folio={folio} onBack={() => { setPrinting(false); void onDone() }} />
       </PrintOverlay>
     )
   }
@@ -919,9 +908,10 @@ function ContractPrint({ sessionId, state, onDone }: { sessionId: number; state:
       <button type="button" className="btn-main" disabled>Activar el contrato</button>
 
       {!asking && (
-        <button type="button" className="btn-quiet" style={{ marginTop: 'var(--space-8)' }} onClick={() => setAsking(true)}>
-          Imprimir el contrato
-        </button>
+        <div className="row row--top-gap">
+          <button type="button" className="btn-quiet" onClick={() => setAsking(true)}>Imprimir el contrato</button>
+          <button type="button" className="btn-quiet" onClick={() => setEditing(true)}>Cambiar el plan</button>
+        </div>
       )}
 
       {asking && (
@@ -957,6 +947,9 @@ function ContractPrint({ sessionId, state, onDone }: { sessionId: number; state:
           <p className="lede">
             Vuelve a poner las 2 hojas en la bandeja, cara impresa hacia abajo, con el folio {folio}.
           </p>
+          <div className="panel-actions">
+            <button type="button" className="btn-link" onClick={() => setEditing(true)}>Cambiar el plan</button>
+          </div>
         </Dialog>
       )}
     </div>
@@ -966,9 +959,12 @@ function ContractPrint({ sessionId, state, onDone }: { sessionId: number; state:
 function SignContract({ sessionId, state, onDone }: { sessionId: number; state: SessionState; onDone: () => Promise<void> }) {
   const navigate = useNavigate()
   const has = state.documents.some((d) => d.kind === 'contract')
-  // ActionButton ya dibuja el mensaje del error; aquí sólo interesa si fue el
-  // del calendario viejo, que es el único que ofrece una salida.
-  const [stale, setStale] = useState(false)
+  const [view, setView] = useState<'sign' | 'plan' | 'print'>('sign')
+  const folio = state.contract?.folio ?? ''
+
+  if (view === 'print') return <PrintOverlay><PrintContrato folio={folio} onBack={() => setView('sign')} /></PrintOverlay>
+  // Guardar otro plan regresa la sesión al paso de imprimir: el papel anterior ya no vale.
+  if (view === 'plan') return <Terms sessionId={sessionId} folio={folio} onDone={onDone} />
 
   return (
     <div className="panel">
@@ -982,7 +978,6 @@ function SignContract({ sessionId, state, onDone }: { sessionId: number; state: 
         disabled={!has}
         done="Contrato activo"
         onAction={async () => {
-          try {
             // Firmar cierra la sesión en el servidor en el mismo instante:
             // no hay ya ni una recarga de por medio a la que esperar. Se
             // navega directo con el folio que la respuesta ya trae —volver a
@@ -991,31 +986,14 @@ function SignContract({ sessionId, state, onDone }: { sessionId: number; state: 
             const { folio } = await post<{ folio: string }>(`/sessions/${sessionId}/sign`)
             localStorage.removeItem(SESSION_KEY)
             navigate(`/clientes?folio=${encodeURIComponent(folio)}`, true)
-          } catch (err) {
-            // El calendario impreso ya no es el de hoy: hay que reimprimir, no
-            // corregir el papel ni la base a escondidas.
-            if (err instanceof ApiError) setStale(err.code === 'stale_schedule')
-            throw err
-          }
         }}
       >
         Activar el contrato
       </ActionButton>
-      {stale && state.contract?.plan_id && (
-        <div className="row" style={{ marginTop: 'var(--space-8)' }}>
-          <ActionButton
-            done="Listo para imprimir"
-            onAction={async () => {
-              // Vuelve a generar el calendario con la fecha de hoy y regresa la
-              // sesión al paso de imprimir el contrato.
-              await post(`/sessions/${sessionId}/terms`, { plan_id: state.contract?.plan_id })
-              await onDone()
-            }}
-          >
-            Volver a imprimir
-          </ActionButton>
-        </div>
-      )}
+      <div className="row row--top-gap">
+        <button type="button" className="btn-quiet" onClick={() => setView('print')}>Volver a imprimir</button>
+        <button type="button" className="btn-quiet" onClick={() => setView('plan')}>Cambiar el plan</button>
+      </div>
       {!has && <p className="hint">Falta la foto del contrato firmado.</p>}
     </div>
   )

@@ -30,13 +30,18 @@ describe('pasar el carrito a las medidas', () => {
   })
 })
 
-describe('al carrito sólo entra lo que se puede vender', () => {
+describe('al carrito entra cualquier cosa del inventario', () => {
   const kiosk = (session: number) =>
     seller.get<{ items: { id: number; needs_review: number; review_fields: string | null; available: boolean }[] }>(
       `/api/items/kiosk?session=${session}`,
     )
 
-  it('un artículo incompleto se muestra con lo que le falta, pero no se agrega', async () => {
+  const favorite = async (session: number, id: number) => {
+    await seller.post(`/api/sessions/${session}/favorites`, { item_id: id })
+    return (await seller.get<{ favorites: number[] }>(`/api/sessions/${session}`)).favorites
+  }
+
+  it('un artículo incompleto se muestra con lo que le falta, y se agrega', async () => {
     // Sin precio ni foto: entra marcado «por verificar».
     const { id } = await owner.post<{ id: number }>('/api/items', {
       code: 'cart-inc', name: 'Incompleto', kind: 'tiara', acquisition: 'unidad', condition: 'nuevo',
@@ -48,14 +53,11 @@ describe('al carrito sólo entra lo que se puede vender', () => {
     expect(row?.needs_review).toBe(1)
     expect(row?.review_fields).toMatch(/price/)
 
-    const refusal = await seller.refusal(`/api/sessions/${session}/favorites`, { item_id: id })
-    expect(refusal.status).toBe(409)
-    expect(refusal.error).toMatch(/incompleto/)
-    expect(refusal.error).toMatch(/precio/)
+    expect(await favorite(session, id)).toContain(id)
     await seller.post(`/api/sessions/${session}/close`, { pin: '1111' })
   })
 
-  it('un artículo agotado tampoco se agrega', async () => {
+  it('uno agotado también', async () => {
     const { id } = await owner.post<{ id: number }>('/api/items', {
       code: 'cart-out', name: 'Agotado', kind: 'cinto', acquisition: 'unidad', condition: 'nuevo',
       price_cents: 50_000, cost_cents: 10_000, size: 'Única', quantity: 0,
@@ -64,9 +66,7 @@ describe('al carrito sólo entra lo que se puede vender', () => {
     await owner.put(`/api/items/${id}/photos`, { photos: [{ file_id: photo, is_primary: true }] })
     const session = (await seller.post<{ id: number }>('/api/sessions', { device_label: 'agotado' })).id
 
-    const refusal = await seller.refusal(`/api/sessions/${session}/favorites`, { item_id: id })
-    expect(refusal.status).toBe(409)
-    expect(refusal.error).toMatch(/existencias/)
+    expect(await favorite(session, id)).toContain(id)
     await seller.post(`/api/sessions/${session}/close`, { pin: '1111' })
   })
 })

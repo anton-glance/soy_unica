@@ -44,7 +44,7 @@ describe('cierre sin NIP', () => {
     const { items } = await tablet.get<{ items: { id: number; kind: string; acquisition: string }[] }>(`/api/items/kiosk?session=${id}`)
     const dress = items.find((i) => i.kind === 'dress' && i.acquisition === 'pedido') as { id: number }
     await tablet.post(`/api/sessions/${id}/select`, { item_id: dress.id, pin: '1111' })
-    await tablet.post(`/api/sessions/${id}/bride`, { name: 'Hojas', apellido: 'Prueba', phone: '8110000099', wedding_date: '2027-01-01' })
+    await tablet.post(`/api/sessions/${id}/bride`, { name: 'Hojas', apellido: 'Prueba', phone: '8110000099', wedding_date: '2027-12-04' })
     await tablet.post(`/api/sessions/${id}/sheet-printed`)
 
     const refusal = await tablet.refusal(`/api/sessions/${id}/close`, { pin: '1111' })

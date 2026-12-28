@@ -59,22 +59,22 @@ Para hacerlo a mano, con `npm run dev` levantado:
 2. Marca como favorito **un vestido único** (por ejemplo `p139`) y **un modelo
    por pedido** (`madelyn`).
 3. En **otro navegador** entra igual y abre una sesión: el vestido único se ve
-   apagado con «La está viendo otra clienta», sigue visible y tocable; el modelo
-   por pedido no se apaga, porque dos novias pueden encargar el mismo.
+   con el aviso «Lo está viendo otra clienta» y aun así se puede elegir. Los
+   avisos (sin existencias, falta el precio) nunca detienen una venta.
 4. Elige el vestido único. El otro apartado se suelta y se emite el folio, que a
    partir de aquí sale impreso en todas las hojas.
-5. Captura los datos de la novia. Los cuatro son obligatorios: la fecha del
-   evento decide qué planes caben.
+5. Captura los datos de la novia. Los cuatro son obligatorios.
 6. **Imprime medidas.** Carta vertical, folio arriba a la derecha en 18 pt, dos
    copias, todos los campos de medida en blanco.
-7. Sube la foto de la hoja firmada. Sin ella no se avanza.
-8. Escoge el plan. Sólo aparecen los que caben por precio, por meses y —si hay
-   fecha— por el mínimo de días antes de la boda. El calendario se ve antes de
-   guardarse.
+7. Sube la foto de la hoja firmada, o toca **Medidas para después** y súbela
+   luego desde la ficha de la clienta.
+8. Agrega lo que haga falta (artículos, envío, ajustes del vestido, otro
+   concepto) y arma su plan: cada pago en pesos o en porcentaje, con su fecha o
+   «Al recoger el vestido». No hay plantillas. Tiene que sumar el total.
 9. **Imprime el contrato** en el reverso de las mismas dos hojas.
 10. Intenta activar el contrato sin la foto del contrato firmado: se niega en
-    español. Sube la foto y actívalo: queda `active`, el vestido queda
-    `reserved` y desaparece del kiosko del otro navegador.
+    español. Sube la foto y actívalo: queda `active` y cada artículo descuenta
+    una pieza. El vestido sigue a la venta, y puede quedar en negativo.
 11. Registra un abono **menor** a la parcialidad que toca: el saldo, el
     remanente de esa parcialidad y el calendario quedan correctos, y el plan
     acordado no se mueve.
@@ -125,8 +125,12 @@ que dice qué hacer:
   que validan el estado de origen.
 - Un pago no se escribe sin comprobante. El pago, sus archivos y el recálculo
   del saldo van en un solo batch.
-- `ready` se deriva de la costura terminada más saldo en cero; `sold` sólo se
-  alcanza por la entrega.
+- La cantidad del inventario es obligatoria y se lleva a mano. Lo único que la
+  mueve sola es vender (−1); nada la devuelve. Puede quedar en negativo por una
+  venta, pero no se puede guardar un artículo con cantidad negativa.
+- El avance del vestido (costura, aviso, entrega) vive en el contrato, y no se
+  entrega con saldo pendiente.
+- El estado de una clienta es una etiqueta puesta a mano: no cambia nada más.
 - Los pagos sólo se agregan: corregir es cancelar con motivo (dueña) más un
   abono nuevo, y el renglón cancelado se queda a la vista.
 - Los folios se emiten una vez y jamás se reutilizan.
@@ -189,6 +193,4 @@ impresiones; no hay que repetirlo cada vez.
 ## Lo que falta
 
 `docs/NEXT.md` lleva la lista de lo que se dejó fuera a propósito en este paso,
-lo que el prototipo dibuja y todavía no existe, y un desajuste que vale la pena
-revisar: los planes de pago sembrados no son los tres que nombra el contrato
-real.
+y lo que el prototipo dibuja y todavía no existe.

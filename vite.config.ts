@@ -5,6 +5,9 @@ import react from '@vitejs/plugin-react'
 // and proxies every /api call to the local Worker on 8790.
 export default defineConfig({
   plugins: [react()],
+  // El codificador WebP busca su .wasm junto a su propio archivo: si Vite lo
+  // empaca de antemano en desarrollo, ya no lo encuentra.
+  optimizeDeps: { exclude: ['@jsquash/webp'] },
   server: {
     port: 5180,
     strictPort: true,

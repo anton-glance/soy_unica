@@ -5,8 +5,7 @@ import { all, one, run, stmt } from '../lib/db'
 import { auditStmt } from '../lib/audit'
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors'
 import { requireOwner } from '../lib/auth'
-import { canTransition, deriveStatus, reviewFields, type ItemAction, type ItemStatus } from '../lib/items'
-import { balanceOf } from '../lib/payments'
+import { canTransition, reviewFields, type ItemAction, type ItemStatus } from '../lib/items'
 import { nowIso, todayISO } from '../lib/dates'
 import { csvResponse, toCsv } from '../lib/csv'
 import { deleteIfUnlinked } from '../lib/files'
@@ -32,9 +31,9 @@ export interface ItemRow {
   color: string | null
   cost_cents: number
   price_cents: number
-  // Cuántos hay. NULL = todavía no se cuenta (así entra lo importado del
-  // sitio). Con un número, ese número manda: cada venta firmada descuenta uno
-  // y en cero se apaga. Aplica igual a un vestido que a un accesorio.
+  // Cuántos hay, escrito a mano. Lo único automático es −1 al vender; puede
+  // quedar en negativo (se vendió más de lo que había) hasta que alguien lo
+  // corrija. NULL = nadie lo ha contado (así entró lo importado del sitio).
   quantity: number | null
   status: ItemStatus
   location: string | null
@@ -44,14 +43,9 @@ export interface ItemRow {
   // migración 0014; no lo mueve que alguien lo esté viendo).
   modified_at: string | null
   held_by_session: number | null
-  contract_id: number | null
-  tailoring_started_at: string | null
-  tailoring_done_at: string | null
-  ready_notified_at: string | null
-  delivered_at: string | null
 }
 
-/** Las vendedoras no ven el costo ni los vestidos ya entregados. */
+/** Las vendedoras no ven el costo. */
 function forRole<T extends { cost_cents?: number }>(row: T, role: string): T {
   if (role === 'owner') return row
   const copy = { ...row }
@@ -60,9 +54,8 @@ function forRole<T extends { cost_cents?: number }>(row: T, role: string): T {
 }
 
 /**
- * Lo que no lleva cantidad no se está contando y nunca se apaga por esto (lo
- * puede apagar su `status`, que es otra cosa). Lo que sí la lleva se apaga al
- * llegar a cero.
+ * «No disponible» es sólo un aviso: no impide vender. Lo que no lleva cantidad
+ * no se ha contado y no se avisa.
  */
 function isAvailable(item: { quantity: number | null }): boolean {
   return item.quantity === null || item.quantity > 0
@@ -91,30 +84,6 @@ export async function loadItem(db: D1Database, store: string, id: number): Promi
   const item = await one<ItemRow>(db, `SELECT * FROM items WHERE id = ? AND store_id = ? AND deleted_at IS NULL`, id, store)
   if (!item) throw notFound('Ese artículo no está en el inventario de esta sucursal.')
   return item
-}
-
-/**
- * `ready` es derivado: costura terminada y saldo en cero. Se recalcula después
- * de cada pago, cancelación y fin de costura; nunca se pone a mano.
- */
-export async function refreshReadiness(db: D1Database, itemId: number): Promise<ItemStatus> {
-  const item = await one<ItemRow>(db, `SELECT * FROM items WHERE id = ?`, itemId)
-  if (!item) return 'available'
-  let balance = 0
-  if (item.contract_id) {
-    const contract = await one<{ total_cents: number }>(db, `SELECT total_cents FROM contracts WHERE id = ?`, item.contract_id)
-    const payments = await all<{ id: number; paid_at: string; amount_cents: number; installment_id: number | null; voided_at: string | null }>(
-      db,
-      `SELECT id, paid_at, amount_cents, installment_id, voided_at FROM payments WHERE contract_id = ?`,
-      item.contract_id,
-    )
-    balance = balanceOf(contract?.total_cents ?? 0, payments)
-  }
-  const next = deriveStatus(item, balance)
-  if (next !== item.status) {
-    await run(db, `UPDATE items SET status = ?, updated_at = ? WHERE id = ?`, next, nowIso(), itemId)
-  }
-  return next
 }
 
 // ─────────────────────────────────────────────────────────── consultas ──
@@ -152,7 +121,6 @@ app.get('/', async (c) => {
   }
   if (acquisition) { shared.push('acquisition = ?'); sharedArgs.push(acquisition) }
   if (condition) { shared.push('condition = ?'); sharedArgs.push(condition) }
-  if (s.role !== 'owner') shared.push("status <> 'sold'")
 
   const where = [...shared]
   const args = [...sharedArgs]
@@ -223,7 +191,7 @@ app.get('/export', async (c) => {
   const s = c.get('session')
   const rows = await all<ItemRow>(
     c.env.DB,
-    `SELECT * FROM items WHERE store_id = ? AND deleted_at IS NULL ${s.role !== 'owner' ? "AND status <> 'sold'" : ''} ORDER BY code`,
+    `SELECT * FROM items WHERE store_id = ? AND deleted_at IS NULL ORDER BY code`,
     s.store,
   )
   const columns = [
@@ -300,28 +268,19 @@ const CONDITIONS = ['nuevo', 'muestra', 'exhibicion', 'liquidacion']
 
 interface ValidatedItem {
   code: string; name: string; kind: ItemKind; acquisition: string; condition: string
-  /** NULL = todavía no se cuenta. */
-  quantity: number | null
+  quantity: number
 }
 
-/**
- * Resuelve la cantidad. Cualquier artículo puede llevar un número o ninguno
- * (vacío = no se cuenta, que es como entra lo importado del sitio). La única
- * excepción es un accesorio de los que se dieron de alta a mano: la base exige
- * que lleve número, y si no mandan ninguno al crearlo, 1 — un renglón nuevo
- * trae una pieza real en la mano, no cero.
- */
-function resolveQuantity(kind: ItemKind, acquisition: string, raw: number | string | null | undefined, at: string): number | null {
-  const blank = raw === undefined || raw === null || raw === ''
-  if (blank) {
-    if (kind !== 'dress' && acquisition === 'unidad') {
-      if (raw === undefined) return 1
-      throw badRequest(`Pon la cantidad${at}: este artículo no puede quedar sin contar.`)
-    }
-    return null
+/** La cantidad es obligatoria al dar de alta y al editar, y nunca negativa. */
+function resolveQuantity(raw: number | string | null | undefined, at: string): number {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    throw badRequest(`Pon la cantidad${at}: es obligatoria.`, 'quantity_required')
   }
-  const n = Math.trunc(Number(raw))
-  if (!Number.isFinite(n) || n < 0) throw badRequest(`La cantidad no puede ser negativa${at}.`)
+  const n = Number(raw)
+  if (!Number.isInteger(n)) throw badRequest(`La cantidad tiene que ser un número entero${at}.`, 'quantity_invalid')
+  if (n < 0) {
+    throw badRequest(`La cantidad no puede ser negativa${at}. Escribe cuántos hay de verdad.`, 'quantity_negative')
+  }
   return n
 }
 
@@ -338,7 +297,7 @@ function validateItem(input: ItemInput, line?: number): ValidatedItem {
   if (!ACQ.includes(acquisition)) throw badRequest(`«${acquisition}» no es una adquisición válida${at}. Usa unidad o pedido.`)
   if (!CONDITIONS.includes(condition)) throw badRequest(`«${condition}» no es una condición válida${at}.`)
   if ((input.price_cents ?? 0) < 0) throw badRequest(`El precio no puede ser negativo${at}.`)
-  const quantity = resolveQuantity(kind, acquisition, input.quantity, at)
+  const quantity = resolveQuantity(input.quantity, at)
   return { code, name, kind, acquisition, condition, quantity }
 }
 
@@ -434,9 +393,9 @@ app.patch('/:id{[0-9]+}', async (c) => {
     acquisition: body.acquisition ?? item.acquisition,
     condition: body.condition ?? item.condition,
     price_cents: body.price_cents ?? item.price_cents,
-    // Si no mandan cantidad, la que ya tenía sigue valiendo. Mandar null
-    // —o vacío— es a propósito: dejar de contarla.
-    quantity: body.quantity !== undefined ? body.quantity : (item.quantity ?? undefined),
+    // Editar un artículo exige dejarlo con una cantidad válida: si estaba en
+    // blanco o en negativo, hay que corregirla en el mismo guardado.
+    quantity: body.quantity !== undefined ? body.quantity : item.quantity,
   })
 
   // The code is editable: an item imported without one carries a placeholder,
@@ -458,12 +417,7 @@ app.patch('/:id{[0-9]+}', async (c) => {
   for (const f of ['cost_cents', 'price_cents'] as const) {
     if (body[f] !== undefined) { sets.push(`${f} = ?`); args.push(Math.trunc(body[f] as number)) }
   }
-  // La cantidad se vuelve a escribir en cuanto cambia cualquier cosa que la
-  // afecte — ella misma, o `kind`/`acquisition`, que deciden si de plano
-  // aplica — no sólo cuando la manda el formulario.
-  if (body.quantity !== undefined || body.kind !== undefined || body.acquisition !== undefined) {
-    sets.push('quantity = ?'); args.push(validated.quantity)
-  }
+  if (body.quantity !== undefined) { sets.push('quantity = ?'); args.push(validated.quantity) }
   if (sets.length === 0) return c.json({ ok: true })
   sets.push('updated_at = ?'); args.push(nowIso())
   args.push(item.id, s.store)
@@ -482,14 +436,17 @@ app.patch('/:id{[0-9]+}', async (c) => {
  * Quitar un artículo del inventario. No se borra: deja de verse y de contar
  * (`deleted_at`), con quién y cuándo. Su código se libera (se le agrega
  * «[quitado …]») para poder volver a darlo de alta; el original queda en la
- * bitácora. Un vestido en un contrato que sigue en curso no se puede quitar.
+ * bitácora. Un vestido único en un contrato en curso no se puede quitar.
  */
 app.delete('/:id{[0-9]+}', requireOwner, async (c) => {
   const s = c.get('session')
   const item = await loadItem(c.env.DB, s.store, Number(c.req.param('id')))
-  if (item.contract_id && !['sold', 'retired'].includes(item.status)) {
-    throw conflict('Ese vestido está en un contrato en curso.')
-  }
+  const inUse = item.acquisition === 'unidad' ? await one<{ folio: string }>(
+    c.env.DB,
+    `SELECT c.folio FROM contract_items ci JOIN contracts c ON c.id = ci.contract_id
+      WHERE ci.item_id = ? AND ci.line_kind = 'dress' AND c.status IN ('draft','active','paid') AND c.deleted_at IS NULL LIMIT 1`,
+    item.id) : null
+  if (inUse) throw conflict(`Ese vestido está en un contrato en curso (${inUse.folio}).`)
   const now = nowIso()
   await c.env.DB.batch([
     stmt(c.env.DB, `UPDATE items SET deleted_at = ?, deleted_by = ?, code = ?, held_by_session = NULL WHERE id = ? AND store_id = ?`,
@@ -500,7 +457,7 @@ app.delete('/:id{[0-9]+}', requireOwner, async (c) => {
 })
 
 // ──────────────────────────────────────────── transiciones con nombre ──
-const ACTIONS: ItemAction[] = ['hold', 'release', 'reserve', 'tailoring/start', 'tailoring/done', 'deliver', 'retire', 'unretire']
+const ACTIONS: ItemAction[] = ['hold', 'release', 'retire', 'unretire']
 
 for (const action of ACTIONS) {
   app.post(`/:id{[0-9]+}/${action}`, async (c) => {
@@ -518,41 +475,15 @@ for (const action of ACTIONS) {
       sets.push('held_by_session = ?'); args.push(Number(body.session_id ?? 0) || null)
     }
     if (action === 'release') { sets.push('held_by_session = ?'); args.push(null) }
-    if (action === 'tailoring/start') { sets.push('tailoring_started_at = ?'); args.push(now) }
-    if (action === 'tailoring/done') { sets.push('tailoring_done_at = ?'); args.push(now) }
-    if (action === 'deliver') { sets.push('delivered_at = ?'); args.push(now) }
 
     args.push(item.id, s.store)
     await c.env.DB.batch([
       stmt(c.env.DB, `UPDATE items SET ${sets.join(', ')} WHERE id = ? AND store_id = ?`, ...args),
       auditStmt(c.env.DB, { session: s, entity: 'item', entityId: item.id, action, before: { status: item.status }, after: { status: verdict.to } }),
     ])
-    if (action === 'tailoring/done') await refreshReadiness(c.env.DB, item.id)
-    if (action === 'deliver' && item.contract_id) {
-      await c.env.DB.batch([
-        stmt(c.env.DB, `UPDATE contracts SET status = 'delivered', updated_at = ? WHERE id = ?`, now, item.contract_id),
-        auditStmt(c.env.DB, { session: s, entity: 'contract', entityId: item.contract_id, action: 'delivered' }),
-      ])
-    }
     return c.json({ status: verdict.to })
   })
 }
-
-/** Aviso a la novia de que el vestido está listo. De aquí corre el hotel de vestido. */
-app.post('/:id{[0-9]+}/notify-ready', async (c) => {
-  const s = c.get('session')
-  const item = await loadItem(c.env.DB, s.store, Number(c.req.param('id')))
-  const status = await refreshReadiness(c.env.DB, item.id)
-  if (status !== 'ready') {
-    throw conflict('Todavía no está listo: falta terminar la costura o liquidar el saldo.')
-  }
-  const now = nowIso()
-  await c.env.DB.batch([
-    stmt(c.env.DB, `UPDATE items SET ready_notified_at = ?, updated_at = ? WHERE id = ? AND store_id = ?`, now, now, item.id, s.store),
-    auditStmt(c.env.DB, { session: s, entity: 'item', entityId: item.id, action: 'notify-ready', after: { ready_notified_at: now } }),
-  ])
-  return c.json({ ready_notified_at: now })
-})
 
 // ─────────────────────────────────────────────────────── importar CSV ──
 /** Valida todos los renglones; si uno falla no se inserta ninguno. */
@@ -563,7 +494,7 @@ app.post('/import', requireOwner, async (c) => {
   if (lines.length < 2) throw badRequest('El archivo no trae renglones.')
 
   const header = splitCsvLine(lines[0] as string).map((h) => h.trim().toLowerCase())
-  const required = ['code', 'name', 'price']
+  const required = ['code', 'name', 'price', 'quantity']
   for (const col of required) {
     if (!header.includes(col)) throw badRequest(`Falta la columna «${col}» en el encabezado.`)
   }
@@ -583,14 +514,12 @@ app.post('/import', requireOwner, async (c) => {
       kind: cell('kind') || 'dress', acquisition: cell('acquisition') || 'unidad',
       condition: cell('condition') || 'nuevo',
       price_cents: priceRaw === '' ? 0 : Math.round(Number(priceRaw) * 100),
-      quantity: cell('quantity') || undefined,
+      quantity: cell('quantity'),
       // La descarga de photo_url queda para el siguiente paso; el enlace se
       // guarda en las notas para no perderlo.
       notes: photoUrl ? `foto: ${photoUrl}` : undefined,
     }
-    // Normaliza `quantity` al valor resuelto (1 por omisión si la fila lo
-    // necesita) antes de guardarla: lo que se inserta es lo que ya se validó.
-    item.quantity = validateItem(item, i + 1).quantity ?? undefined
+    item.quantity = validateItem(item, i + 1).quantity
     parsed.push(item)
   }
 
@@ -611,7 +540,7 @@ app.post('/import', requireOwner, async (c) => {
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         s.store, p.code as string, p.kind as string, p.acquisition as string, p.condition as string,
         p.name as string, p.brand ?? null, p.size ?? null, p.cut ?? null,
-        p.price_cents ?? 0, p.quantity ?? null, p.notes ?? null, todayISO(),
+        p.price_cents ?? 0, p.quantity as number, p.notes ?? null, todayISO(),
       ),
     ),
     auditStmt(c.env.DB, { session: s, entity: 'item', entityId: null, action: 'import', after: { rows: parsed.length } }),

@@ -78,13 +78,20 @@ print('\\n'.join(z.namelist()))
 describe('rutas de las fotos', () => {
   const base: ExportFile = {
     id: '1a2b3c4d-0000-4000-8000-000000000000', store_id: 'mty', kind: 'item_photo', mime: 'image/webp', bytes: 10,
-    created_at: '2025-03-02T10:00:00Z', contract_id: null, folio: null, customer_name: null,
+    created_at: '2025-03-02T10:00:00Z', contract_id: null, label: null, folio: null, customer_name: null,
     item_id: 42, item_code: 'p139', item_name: 'Madelyn', photo_sort: 0,
     payment_id: null, paid_at: null, expense_id: null, spent_at: null,
   }
 
   it('artículo: carpeta por modelo con su ID, foto con su ID de archivo', () => {
     expect(filePath(base)).toBe('MTY/Fotos/Inventario/p139 - Madelyn [ID 42]/foto 01 [F-1a2b3c4d].webp')
+  })
+
+  it('documento con nombre propio: el nombre va en el archivo', () => {
+    expect(filePath({
+      ...base, kind: 'adjustments', label: 'Guía de envío', item_id: null,
+      contract_id: 17, folio: 'MTY-0123', customer_name: 'Ana Pérez',
+    })).toMatch(/^MTY\/Fotos\/Clientes\/Ana Pérez - MTY-0123 \[ID 17\]\/.*Guía de envío.*\.webp$/)
   })
 
   it('comprobante de pago: con el contrato, y dice de qué pago es', () => {

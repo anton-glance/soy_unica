@@ -17,7 +17,7 @@ Everything runs on the **Cloudflare free plan**. No paid plan is needed.
 ```
 SoyUnica-respaldo-2026-12-16/
   LEEME.txt                 ← explains every folder and how the IDs connect
-  Ajustes.xlsx              ← stores, users (no PINs), plans, commissions, categories
+  Ajustes.xlsx              ← stores, users (no PINs), client statuses, old payment plans, commissions, categories
   Bitácora.xlsx             ← the audit log: who changed what, when
   Datos originales/*.csv    ← every database table as-is (money in cents, times in UTC)
   MTY/   CDMX/

@@ -1,18 +1,21 @@
 import { useId, useState } from 'react'
-import { ImageTooLargeError, prepareImage, type PhotoKind } from '../lib/image'
-import { ApiError, OfflineError, upload } from '../lib/api'
+import { IMAGE_ACCEPT, prepareImage, type PhotoKind } from '../lib/image'
+import { photoError } from '../lib/photoError'
+import { upload } from '../lib/api'
 import { bytes } from '../lib/format'
 
 /**
  * El bloque `.shot` del prototipo: un botón discreto y el nombre del archivo
- * adjuntado. Toma la foto con la cámara trasera, la comprime en la tableta y
- * la sube. Es la única forma de que una foto entre al sistema.
+ * adjuntado. Deja tomar la foto o escogerla de la galería, la convierte y la
+ * comprime en la tableta y la sube. Es la única forma de que una foto entre al sistema.
  */
 export function PhotoCapture({
-  kind, contractId, label, onUploaded, hideIdleLabel, invalid,
+  kind, contractId, label, onUploaded, name, hideIdleLabel, invalid,
 }: {
   kind: PhotoKind
   contractId?: number
+  /** El nombre propio del documento («Póliza», «INE»…). */
+  name?: string
   label: string
   onUploaded: (fileId: string) => void | Promise<void>
   /** La tarjeta que lo envuelve ya dice «Pendiente»: repetirlo aquí abajo,
@@ -35,18 +38,14 @@ export function PhotoCapture({
     try {
       const prepared = await prepareImage(file, kind)
       const { id: fileId } = await upload(prepared.blob, kind, {
-        contract_id: contractId, width: prepared.width, height: prepared.height,
+        contract_id: contractId, label: name, width: prepared.width, height: prepared.height,
       })
       setSize(prepared.blob.size)
       await onUploaded(fileId)
       setState('done')
     } catch (err) {
       setState('idle')
-      setError(
-        err instanceof ImageTooLargeError || err instanceof ApiError || err instanceof OfflineError
-          ? err.message
-          : 'No se pudo subir la foto. Vuelve a tomarla.',
-      )
+      setError(photoError(err))
     }
   }
 
@@ -60,8 +59,7 @@ export function PhotoCapture({
         <input
           id={id}
           type="file"
-          accept="image/*"
-          capture="environment"
+          accept={IMAGE_ACCEPT}
           onChange={onPick}
           style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
         />

@@ -24,6 +24,10 @@ que usa el prototipo.
 
 ### Lo que el contrato real destapó: los planes sembrados no son los suyos
 
+> **Resuelto en `0020`/`0021`.** Ya no hay planes de catálogo: el plan se arma
+> para cada clienta y entra al contrato con `{{plan_summary}}` o
+> `{{schedule_table}}`. Lo que sigue queda como historia.
+
 El punto 1 del contrato dice, textual, cuáles son los sistemas de pago:
 
 > a)50% (apartado) y 50% (cuando vestido esta listo). B) 40% ( apartado)-30% -

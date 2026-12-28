@@ -3,6 +3,13 @@ import { Kiosk } from './client'
 
 interface KioskItem { id: number; kind: string; acquisition: string; price_cents: number }
 
+/** Un plan cualquiera en porcentajes: 40/30/30 con tres fechas. */
+export const PLAN_40_30_30 = [
+  { pct: 40, due_type: 'fixed', due_date: '2027-01-15' },
+  { pct: 30, due_type: 'fixed', due_date: '2027-03-15' },
+  { pct: 30, due_type: 'fixed', due_date: '2027-05-15' },
+]
+
 let owner: Kiosk | null = null
 
 /**
@@ -23,9 +30,7 @@ export async function signedContract(
   await tablet.post(`/api/sessions/${sessionId}/sheet-printed`)
   await tablet.upload('measurement_sheet', chosen.contract_id)
   await tablet.post(`/api/sessions/${sessionId}/sheet-signed`)
-  const quote = await tablet.post<{ offers: { plan: { id: number; name: string } }[] }>(`/api/sessions/${sessionId}/quote`, {})
-  const plan = quote.offers.find((o) => o.plan.name === '40/30/30') ?? quote.offers[0]
-  await tablet.post(`/api/sessions/${sessionId}/terms`, { plan_id: plan?.plan.id })
+  await tablet.post(`/api/sessions/${sessionId}/terms`, { rows: PLAN_40_30_30 })
   await tablet.post(`/api/sessions/${sessionId}/contract-printed`)
   await tablet.upload('contract', chosen.contract_id)
   await tablet.post(`/api/sessions/${sessionId}/sign`)

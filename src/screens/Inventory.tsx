@@ -18,8 +18,7 @@ interface Item {
   cut: string | null; color: string | null; kind: ItemKind
   acquisition: 'unidad' | 'pedido'; condition: string; status: string
   cost_cents?: number; price_cents: number; quantity: number | null; location: string | null; notes: string | null
-  intake_date: string | null; modified_at: string | null; contract_id: number | null
-  tailoring_done_at: string | null; ready_notified_at: string | null; delivered_at: string | null
+  intake_date: string | null; modified_at: string | null
   needs_review: number; review_fields: string | null; photos: string[]; available: boolean
 }
 
@@ -56,9 +55,7 @@ const HAS_COLUMN = new Set(['price', 'brand', 'quantity', 'photo'])
 
 /** Etiqueta y color de cada estado, como en el prototipo. */
 const ST: Record<string, [string, string]> = {
-  available: ['Disponible', 'ok'], watching: ['Viendo ahora', 'warn'], reserved: ['Reservado', 'warn'],
-  tailoring: ['En costura', 'clay'], tailored: ['Costura lista', 'clay'], ready: ['Listo para entrega', 'ok'],
-  sold: ['Vendido', 'mute'], retired: ['Retirado', 'mute'],
+  available: ['Disponible', 'ok'], watching: ['Viendo ahora', 'warn'], retired: ['Retirado', 'mute'],
 }
 
 const COLS = [
@@ -183,12 +180,12 @@ export function Inventory() {
         {review && (
           <p className="lede">
             Estos entraron del catálogo sin algún dato. Ábrelos y completa lo que traen marcado como «falta».
-            Un vestido sin precio no se puede elegir en una sesión.
+            Se pueden vender aunque les falte algo.
           </p>
         )}
 
         <p className="muted" style={{ fontSize: 'var(--text-label)', margin: '0 0 var(--space-5)' }}>
-          {`${items.length} de ${total} artículos`}{isOwner ? '' : ' · los vendidos solo los ve la dueña'}
+          {`${items.length} de ${total} artículos`}
         </p>
 
         <div>
@@ -214,7 +211,7 @@ export function Inventory() {
               {items.map((item) => {
                 const missing = missingOf(item)
                 return (
-                <tr key={item.id} onClick={() => setOpen(item)}>
+                <tr key={item.id} className={(item.quantity ?? 0) < 0 ? 'is-negative' : undefined} onClick={() => setOpen(item)}>
                   <td style={{ textAlign: 'center' }}>
                     {item.photos[0]
                       ? <img src={`/api/files/${item.photos[0]}`} alt="" style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 'var(--radius-sm, 4px)' }} />
@@ -288,17 +285,7 @@ export function Inventory() {
 function RecordSheet({ item, isOwner, onClose, onChanged }: {
   item: Item; isOwner: boolean; onClose: () => void; onChanged: (message: string) => Promise<void>
 }) {
-  const transitions = [
-    { action: 'tailoring/start', label: 'Entró a costura' },
-    { action: 'tailoring/done', label: 'Terminó la costura' },
-    { action: 'notify-ready', label: 'Se le avisó a la novia' },
-    { action: 'deliver', label: 'Se entregó' },
-  ]
-
   const missing = missingOf(item)
-
-  // Cualquier artículo lleva cantidad, vestido o no. Vacía quiere decir que
-  // todavía no se cuenta (así entra lo importado del sitio).
 
   // La dueña edita la ficha completa; la vendedora sólo la lee.
   const [form, setForm] = useState({
@@ -319,13 +306,19 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
     ? JSON.stringify(form) !== JSON.stringify(initialForm)
     : form.quantity !== initialForm.quantity
   const [closeError, setCloseError] = useState<string | null>(null)
+  // La cantidad es obligatoria y no puede quedar en negativo. Un negativo (se
+  // vendió más de lo que había) además no deja cerrar la ficha: hay que decir
+  // cuántos hay de verdad.
+  const typed = form.quantity.trim() === '' ? null : Number(form.quantity)
+  const negative = typed !== null && typed < 0
+  const quantityProblem = negative
+    ? 'La cantidad está en negativo: se vendió más de lo que había. Escribe cuántos hay de verdad (0 o más).'
+    : typed === null || !Number.isInteger(typed) ? 'Pon la cantidad: es obligatoria.' : null
 
   // Guarda lo de la ficha que a cada quien le toca. Lo comparten «Guardar cambios» y la (X).
   async function save(): Promise<string> {
-    // Vacía: falta cantidad (queda marcado, no se puede vender).
-    const newQuantity = form.quantity.trim() === ''
-      ? null
-      : Math.max(0, Math.trunc(Number(form.quantity) || 0))
+    if (quantityProblem) throw new ApiError(quantityProblem, 400, 'quantity')
+    const newQuantity = typed as number
     if (isOwner) {
       await patch(`/items/${item.id}`, {
         code: form.code,
@@ -346,6 +339,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
   // La (X) guarda lo que se cambió; si no se pudo guardar, la ficha se queda
   // abierta con el motivo en vez de tirar el cambio sin avisar.
   async function closeSheet() {
+    if (negative) { setCloseError(quantityProblem); return }
     if (!dirty) { onClose(); return }
     try {
       await onChanged(await save())
@@ -374,17 +368,18 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
       {item.needs_review === 1 && (
         <p className="pill pill--brass" style={{ display: 'block', textAlign: 'center', margin: '0 0 var(--space-10)' }}>
           Por verificar: falta {[...missing].map((f) => FALTA[f] ?? f).join(', ')}.
-          {missing.has('price') && ' Sin precio no se puede elegir en una sesión.'}
         </p>
       )}
 
       {closeError && <p className="err" role="alert" style={{ textAlign: 'center' }}>{closeError}</p>}
 
-      {!item.available && (
-        <p className="pill pill--brass" style={{ display: 'block', textAlign: 'center', margin: '0 0 var(--space-10)' }}>
-          No disponible: ya no quedan existencias. No se puede agregar a un contrato hasta que se reponga.
-        </p>
-      )}
+      {negative
+        ? <p className="pill pill--clay" style={{ display: 'block', textAlign: 'center', margin: '0 0 var(--space-10)' }}>{quantityProblem}</p>
+        : !item.available && (
+          <p className="pill pill--brass" style={{ display: 'block', textAlign: 'center', margin: '0 0 var(--space-10)' }}>
+            No quedan existencias. Se puede vender de todos modos: la cantidad queda en negativo hasta que la corrijas.
+          </p>
+        )}
 
       <div className="inv-grid">
           <div>
@@ -431,7 +426,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
                 <div className="f3">
                   <Field label="Precio de venta" marked={missing.has('price')}>{(id) => <input id={id} type="text" inputMode="decimal" value={form.price} onChange={set('price')} />}</Field>
                   <Field label="Costo">{(id) => <input id={id} type="text" inputMode="decimal" value={form.cost} onChange={set('cost')} />}</Field>
-                  <Field label="Cantidad" marked={missing.has('quantity')} hint="Obligatoria. Cada venta firmada descuenta uno; en cero queda «No disponible».">
+                  <Field label="Cantidad" marked={missing.has('quantity')} invalid={negative} hint="Obligatoria. Cada venta firmada descuenta uno; lo demás se cambia aquí, a mano.">
                     {(id) => <input id={id} type="number" inputMode="numeric" min={0} step={1} value={form.quantity} onChange={set('quantity')} />}
                   </Field>
                 </div>
@@ -456,7 +451,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
                 <Info label="Color" value={item.color ?? '—'} />
                 <Info label="Tipo" value={KIND_LABEL[item.kind]} />
                 <Info label="Precio de venta" value={missing.has('price') ? 'falta' : money(item.price_cents)} />
-                <Field label="Cantidad" marked={missing.has('quantity')} hint="Es lo único que puedes cambiar de un artículo ya guardado.">
+                <Field label="Cantidad" marked={missing.has('quantity')} invalid={negative} hint="Es lo único que puedes cambiar de un artículo ya guardado.">
                   {(id) => <input id={id} type="number" inputMode="numeric" min={0} step={1} value={form.quantity} onChange={set('quantity')} />}
                 </Field>
                 <Info label="Fecha de ingreso" value={dateMX(item.intake_date)} />
@@ -464,25 +459,6 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
             )}
 
             {!isOwner && item.notes && <p className="lede">{item.notes}</p>}
-
-            {/* El estado y su transición son cosa de la vendedora, que trae el
-                vestido en las manos; la dueña no necesita tocarlo aquí. */}
-            {!isOwner && item.acquisition !== 'pedido' && (
-              <div className="row" style={{ marginTop: 'var(--space-2)' }}>
-                {transitions.map((t) => (
-                  <ActionButton
-                    key={t.action}
-                    className="btn-quiet"
-                    onAction={async () => {
-                      await post(`/items/${item.id}/${t.action}`)
-                      await onChanged(`${item.name}: ${t.label.toLowerCase()}.`)
-                    }}
-                  >
-                    {t.label}
-                  </ActionButton>
-                ))}
-              </div>
-            )}
 
             {isOwner ? (
               <div className="row" style={{ marginTop: 'var(--space-11)' }}>
@@ -523,7 +499,7 @@ function RecordSheet({ item, isOwner, onClose, onChanged }: {
             ) : (
               <>
                 <div className="row" style={{ marginTop: 'var(--space-9)' }}>
-                  <ActionButton done="Guardado" disabled={!dirty} onAction={async () => { await onChanged(await save()) }}>
+                  <ActionButton done="Guardado" disabled={!dirty && !negative} onAction={async () => { await onChanged(await save()) }}>
                     Guardar cantidad
                   </ActionButton>
                 </div>
